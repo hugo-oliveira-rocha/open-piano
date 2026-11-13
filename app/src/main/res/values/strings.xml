@@ -4,4 +4,21 @@
     <string name="library_empty">Your library is empty. Imported pieces will appear here.</string>
     <string name="format_musicxml">MusicXML</string>
     <string name="format_midi">MIDI</string>
+    <string name="untitled_piece">Untitled</string>
+    <string name="library_import">Import</string>
+    <string name="piece_backing_track">Backing track</string>
+    <string name="piece_more_options">More options</string>
+    <string name="piece_delete">Delete</string>
+    <string name="common_cancel">Cancel</string>
+    <string name="delete_dialog_title">Delete piece?</string>
+    <string name="delete_dialog_message">\"%1$s\" and its files will be permanently removed.</string>
+    <string name="backing_dialog_title">Attach backing track to</string>
+    <string name="message_imported">Imported %1$s</string>
+    <string name="message_backing_track_attached">Backing track added to %1$s</string>
+    <string name="message_import_score_first">Import a score first, then attach the backing track to it.</string>
+    <string name="message_unsupported_file">Unsupported file. Import MusicXML, MIDI or an audio file.</string>
+    <string name="import_error_not_a_score">This file is not a score.</string>
+    <string name="import_error_piece_missing">The piece no longer exists.</string>
+    <string name="import_error_unreadable">The file could not be understood as a score.</string>
+    <string name="import_error_io">The file could not be read.</string>
 </resources>

@@ -1,22 +1,52 @@
 package com.openpiano.ui.library
 
+import android.content.res.Resources
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
@@ -27,27 +57,86 @@ import com.openpiano.data.PieceEntity
 import com.openpiano.data.PieceFormat
 import com.openpiano.ui.theme.OpenPianoTheme
 
+/** Providers often report .mxl / .mid as octet-stream, so files are detected by content instead of MIME type. */
+private val IMPORT_MIME_TYPES = arrayOf("*/*")
+
 @Composable
 fun LibraryScreen(viewModel: LibraryViewModel, modifier: Modifier = Modifier) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    LibraryContent(uiState, modifier)
+    val snackbarHostState = remember { SnackbarHostState() }
+    val resources = LocalResources.current
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), viewModel::onFilePicked)
+
+    LaunchedEffect(viewModel) {
+        viewModel.messages.collect { snackbarHostState.showSnackbar(it.text(resources)) }
+    }
+
+    LibraryContent(
+        uiState = uiState,
+        snackbarHostState = snackbarHostState,
+        onImportClick = { picker.launch(IMPORT_MIME_TYPES) },
+        onBackingTrackTargetSelected = viewModel::onBackingTrackTargetSelected,
+        onBackingTrackDialogDismissed = viewModel::onBackingTrackDialogDismissed,
+        onDeleteRequested = viewModel::onDeleteRequested,
+        onDeleteConfirmed = viewModel::onDeleteConfirmed,
+        onDeleteDismissed = viewModel::onDeleteDismissed,
+        modifier = modifier,
+    )
+}
+
+private fun LibraryMessage.text(resources: Resources): String = when (this) {
+    is LibraryMessage.Imported -> resources.getString(R.string.message_imported, title)
+    is LibraryMessage.BackingTrackAttached -> resources.getString(R.string.message_backing_track_attached, title)
+    LibraryMessage.ScoreRequiredFirst -> resources.getString(R.string.message_import_score_first)
+    LibraryMessage.UnsupportedFile -> resources.getString(R.string.message_unsupported_file)
+    is LibraryMessage.Failed -> reason
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun LibraryContent(uiState: LibraryUiState, modifier: Modifier = Modifier) {
+private fun LibraryContent(
+    uiState: LibraryUiState,
+    snackbarHostState: SnackbarHostState,
+    onImportClick: () -> Unit,
+    onBackingTrackTargetSelected: (PieceEntity) -> Unit,
+    onBackingTrackDialogDismissed: () -> Unit,
+    onDeleteRequested: (PieceEntity) -> Unit,
+    onDeleteConfirmed: () -> Unit,
+    onDeleteDismissed: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val isImporting = (uiState as? LibraryUiState.Loaded)?.isImporting == true
     Scaffold(
         modifier = modifier,
         topBar = { TopAppBar(title = { Text(stringResource(R.string.app_name)) }) },
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        floatingActionButton = {
+            if (!isImporting) {
+                ExtendedFloatingActionButton(
+                    onClick = onImportClick,
+                    icon = { Icon(Icons.Default.Add, contentDescription = null) },
+                    text = { Text(stringResource(R.string.library_import)) },
+                )
+            }
+        },
     ) { padding ->
         when (uiState) {
             LibraryUiState.Loading -> Box(Modifier.fillMaxSize().padding(padding), Alignment.Center) {
                 CircularProgressIndicator()
             }
-            is LibraryUiState.Loaded -> if (uiState.pieces.isEmpty()) {
-                EmptyLibrary(Modifier.padding(padding))
-            } else {
-                PieceList(uiState.pieces, padding)
+            is LibraryUiState.Loaded -> {
+                Column(Modifier.padding(padding)) {
+                    if (uiState.isImporting) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (uiState.pieces.isEmpty()) {
+                        EmptyLibrary()
+                    } else {
+                        PieceList(uiState.pieces, onDeleteRequested)
+                    }
+                }
+                if (uiState.isChoosingBackingTrackTarget) {
+                    BackingTrackTargetDialog(uiState.pieces, onBackingTrackTargetSelected, onBackingTrackDialogDismissed)
+                }
+                uiState.pieceToDelete?.let { DeleteDialog(it, onDeleteConfirmed, onDeleteDismissed) }
             }
         }
     }
@@ -65,15 +154,82 @@ private fun EmptyLibrary(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun PieceList(pieces: List<PieceEntity>, contentPadding: PaddingValues) {
-    LazyColumn(contentPadding = contentPadding) {
+private fun PieceList(pieces: List<PieceEntity>, onDeleteRequested: (PieceEntity) -> Unit) {
+    // The bottom padding keeps the last item reachable above the floating action button.
+    LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
         items(pieces, key = { it.id }) { piece ->
-            ListItem(
-                headlineContent = { Text(piece.title) },
-                supportingContent = { Text(stringResource(piece.format.labelRes())) },
-            )
+            PieceItem(piece, onDeleteClick = { onDeleteRequested(piece) })
         }
     }
+}
+
+@Composable
+private fun PieceItem(piece: PieceEntity, onDeleteClick: () -> Unit, modifier: Modifier = Modifier) {
+    var menuExpanded by remember { mutableStateOf(false) }
+    ListItem(
+        modifier = modifier,
+        headlineContent = { Text(piece.title) },
+        supportingContent = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(piece.format.labelRes()))
+                if (piece.backingTrackPath != null) {
+                    Icon(Icons.Default.MusicNote, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Text(stringResource(R.string.piece_backing_track))
+                }
+            }
+        },
+        trailingContent = {
+            Box {
+                IconButton(onClick = { menuExpanded = true }) {
+                    Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.piece_more_options))
+                }
+                DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.piece_delete)) },
+                        onClick = {
+                            menuExpanded = false
+                            onDeleteClick()
+                        },
+                    )
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun BackingTrackTargetDialog(
+    pieces: List<PieceEntity>,
+    onSelected: (PieceEntity) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.backing_dialog_title)) },
+        text = {
+            LazyColumn {
+                items(pieces, key = { it.id }) { piece ->
+                    ListItem(
+                        headlineContent = { Text(piece.title) },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        modifier = Modifier.clickable { onSelected(piece) },
+                    )
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) } },
+    )
+}
+
+@Composable
+private fun DeleteDialog(piece: PieceEntity, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.delete_dialog_title)) },
+        text = { Text(stringResource(R.string.delete_dialog_message, piece.title)) },
+        confirmButton = { TextButton(onClick = onConfirm) { Text(stringResource(R.string.piece_delete)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) } },
+    )
 }
 
 private fun PieceFormat.labelRes(): Int = when (this) {
@@ -86,7 +242,7 @@ private fun PieceFormat.labelRes(): Int = when (this) {
 private fun LibraryContentPreview() {
     OpenPianoTheme {
         LibraryContent(
-            LibraryUiState.Loaded(
+            uiState = LibraryUiState.Loaded(
                 listOf(
                     PieceEntity(
                         id = 1,
@@ -95,10 +251,18 @@ private fun LibraryContentPreview() {
                         filePath = "/data/clair.musicxml",
                         baseBpm = 66.0,
                         userBpm = 60.0,
+                        backingTrackPath = "/data/clair.mp3",
                         createdAt = 0,
                     ),
                 ),
             ),
+            snackbarHostState = remember { SnackbarHostState() },
+            onImportClick = {},
+            onBackingTrackTargetSelected = {},
+            onBackingTrackDialogDismissed = {},
+            onDeleteRequested = {},
+            onDeleteConfirmed = {},
+            onDeleteDismissed = {},
         )
     }
 }
@@ -106,5 +270,16 @@ private fun LibraryContentPreview() {
 @Preview(showBackground = true)
 @Composable
 private fun EmptyLibraryPreview() {
-    OpenPianoTheme { LibraryContent(LibraryUiState.Loaded(emptyList())) }
+    OpenPianoTheme {
+        LibraryContent(
+            uiState = LibraryUiState.Loaded(emptyList()),
+            snackbarHostState = remember { SnackbarHostState() },
+            onImportClick = {},
+            onBackingTrackTargetSelected = {},
+            onBackingTrackDialogDismissed = {},
+            onDeleteRequested = {},
+            onDeleteConfirmed = {},
+            onDeleteDismissed = {},
+        )
+    }
 }

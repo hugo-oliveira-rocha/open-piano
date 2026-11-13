@@ -16,7 +16,7 @@ fun AppNavHost(container: AppContainer) {
     val navController = rememberNavController()
     NavHost(navController = navController, startDestination = ROUTE_LIBRARY) {
         composable(ROUTE_LIBRARY) {
-            val viewModel = viewModel { LibraryViewModel(container.pieceDao) }
+            val viewModel = viewModel { LibraryViewModel(container.pieceDao, container.importPipeline) }
             LibraryScreen(viewModel)
         }
     }
