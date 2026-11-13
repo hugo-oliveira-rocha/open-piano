@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- White keys: four 14-unit keys inside the 66-unit adaptive-icon safe zone. -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M26,36h56v40h-56z" />
+    <!-- Gaps between white keys. -->
+    <path
+        android:fillColor="#1F2A44"
+        android:pathData="M39.5,36h1v40h-1zM53.5,36h1v40h-1zM67.5,36h1v40h-1z" />
+    <!-- Black keys. -->
+    <path
+        android:fillColor="#1F2A44"
+        android:pathData="M36,36h8v24h-8zM50,36h8v24h-8zM64,36h8v24h-8z" />
+</vector>

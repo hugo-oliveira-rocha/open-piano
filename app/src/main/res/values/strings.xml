@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">OpenPiano</string>
+    <string name="library_empty">Your library is empty. Imported pieces will appear here.</string>
+    <string name="format_musicxml">MusicXML</string>
+    <string name="format_midi">MIDI</string>
+</resources>
