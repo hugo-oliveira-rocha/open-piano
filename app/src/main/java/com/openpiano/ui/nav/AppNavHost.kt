@@ -16,7 +16,14 @@ fun AppNavHost(container: AppContainer) {
     val navController = rememberNavController()
     NavHost(navController = navController, startDestination = ROUTE_LIBRARY) {
         composable(ROUTE_LIBRARY) {
-            val viewModel = viewModel { LibraryViewModel(container.pieceDao, container.importPipeline) }
+            val viewModel = viewModel {
+                LibraryViewModel(
+                    container.pieceDao,
+                    container.importPipeline,
+                    container.midiConnectionManager,
+                    container.settingsStore,
+                )
+            }
             LibraryScreen(viewModel)
         }
     }

@@ -5,6 +5,7 @@ import androidx.room.Room
 import com.openpiano.data.AppDatabase
 import com.openpiano.data.SettingsStore
 import com.openpiano.importer.ImportPipeline
+import com.openpiano.midi.MidiConnectionManager
 
 class AppContainer(context: Context) {
     private val database = Room.databaseBuilder(context, AppDatabase::class.java, "openpiano.db").build()
@@ -14,4 +15,5 @@ class AppContainer(context: Context) {
     val stepProgressDao = database.stepProgressDao()
     val settingsStore = SettingsStore(context)
     val importPipeline = ImportPipeline(context, pieceDao)
+    val midiConnectionManager = MidiConnectionManager(context)
 }

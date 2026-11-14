@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Piano
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -55,6 +56,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.openpiano.R
 import com.openpiano.data.PieceEntity
 import com.openpiano.data.PieceFormat
+import com.openpiano.midi.MidiConnection
+import com.openpiano.midi.MidiPortRef
+import com.openpiano.midi.MidiPorts
+import com.openpiano.ui.devices.DeviceConfirmationDialog
 import com.openpiano.ui.theme.OpenPianoTheme
 
 /** Providers often report .mxl / .mid as octet-stream, so files are detected by content instead of MIME type. */
@@ -63,6 +68,8 @@ private val IMPORT_MIME_TYPES = arrayOf("*/*")
 @Composable
 fun LibraryScreen(viewModel: LibraryViewModel, modifier: Modifier = Modifier) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val ports by viewModel.ports.collectAsStateWithLifecycle()
+    val connection by viewModel.connection.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val resources = LocalResources.current
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), viewModel::onFilePicked)
@@ -73,8 +80,13 @@ fun LibraryScreen(viewModel: LibraryViewModel, modifier: Modifier = Modifier) {
 
     LibraryContent(
         uiState = uiState,
+        ports = ports,
+        connection = connection,
         snackbarHostState = snackbarHostState,
         onImportClick = { picker.launch(IMPORT_MIME_TYPES) },
+        onDevicesClick = viewModel::onDevicesClicked,
+        onDevicesConfirmed = viewModel::onDevicesConfirmed,
+        onDevicesDismissed = viewModel::onDevicesDismissed,
         onBackingTrackTargetSelected = viewModel::onBackingTrackTargetSelected,
         onBackingTrackDialogDismissed = viewModel::onBackingTrackDialogDismissed,
         onDeleteRequested = viewModel::onDeleteRequested,
@@ -89,6 +101,8 @@ private fun LibraryMessage.text(resources: Resources): String = when (this) {
     is LibraryMessage.BackingTrackAttached -> resources.getString(R.string.message_backing_track_attached, title)
     LibraryMessage.ScoreRequiredFirst -> resources.getString(R.string.message_import_score_first)
     LibraryMessage.UnsupportedFile -> resources.getString(R.string.message_unsupported_file)
+    is LibraryMessage.Connected -> resources.getString(R.string.message_connected, deviceName)
+    LibraryMessage.ConnectionFailed -> resources.getString(R.string.message_connection_failed)
     is LibraryMessage.Failed -> reason
 }
 
@@ -96,8 +110,13 @@ private fun LibraryMessage.text(resources: Resources): String = when (this) {
 @Composable
 private fun LibraryContent(
     uiState: LibraryUiState,
+    ports: MidiPorts,
+    connection: MidiConnection?,
     snackbarHostState: SnackbarHostState,
     onImportClick: () -> Unit,
+    onDevicesClick: () -> Unit,
+    onDevicesConfirmed: (input: MidiPortRef, output: MidiPortRef?) -> Unit,
+    onDevicesDismissed: () -> Unit,
     onBackingTrackTargetSelected: (PieceEntity) -> Unit,
     onBackingTrackDialogDismissed: () -> Unit,
     onDeleteRequested: (PieceEntity) -> Unit,
@@ -108,7 +127,26 @@ private fun LibraryContent(
     val isImporting = (uiState as? LibraryUiState.Loaded)?.isImporting == true
     Scaffold(
         modifier = modifier,
-        topBar = { TopAppBar(title = { Text(stringResource(R.string.app_name)) }) },
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text(stringResource(R.string.app_name))
+                        connection?.let {
+                            Text(
+                                stringResource(R.string.library_connected_to, it.input.deviceName),
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+                    }
+                },
+                actions = {
+                    IconButton(onClick = onDevicesClick) {
+                        Icon(Icons.Default.Piano, contentDescription = stringResource(R.string.library_devices))
+                    }
+                },
+            )
+        },
         snackbarHost = { SnackbarHost(snackbarHostState) },
         floatingActionButton = {
             if (!isImporting) {
@@ -137,6 +175,15 @@ private fun LibraryContent(
                     BackingTrackTargetDialog(uiState.pieces, onBackingTrackTargetSelected, onBackingTrackDialogDismissed)
                 }
                 uiState.pieceToDelete?.let { DeleteDialog(it, onDeleteConfirmed, onDeleteDismissed) }
+                uiState.deviceDialog?.let {
+                    DeviceConfirmationDialog(
+                        ports = ports,
+                        initialInputKey = it.rememberedInputKey,
+                        initialOutputKey = it.rememberedOutputKey,
+                        onConfirm = onDevicesConfirmed,
+                        onDismiss = onDevicesDismissed,
+                    )
+                }
             }
         }
     }
@@ -256,8 +303,13 @@ private fun LibraryContentPreview() {
                     ),
                 ),
             ),
+            ports = MidiPorts(emptyList(), emptyList()),
+            connection = null,
             snackbarHostState = remember { SnackbarHostState() },
             onImportClick = {},
+            onDevicesClick = {},
+            onDevicesConfirmed = { _, _ -> },
+            onDevicesDismissed = {},
             onBackingTrackTargetSelected = {},
             onBackingTrackDialogDismissed = {},
             onDeleteRequested = {},
@@ -273,8 +325,13 @@ private fun EmptyLibraryPreview() {
     OpenPianoTheme {
         LibraryContent(
             uiState = LibraryUiState.Loaded(emptyList()),
+            ports = MidiPorts(emptyList(), emptyList()),
+            connection = null,
             snackbarHostState = remember { SnackbarHostState() },
             onImportClick = {},
+            onDevicesClick = {},
+            onDevicesConfirmed = { _, _ -> },
+            onDevicesDismissed = {},
             onBackingTrackTargetSelected = {},
             onBackingTrackDialogDismissed = {},
             onDeleteRequested = {},
