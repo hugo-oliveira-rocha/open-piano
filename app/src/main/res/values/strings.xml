@@ -104,4 +104,27 @@
     <string name="learn_step_chip">%1$s · %2$d%%</string>
     <string name="learn_step_chip_passed">%1$s · %2$d%% · best %3$d%%</string>
     <string name="learn_locked_hint">Pass the earlier steps to unlock the locked ones.</string>
+    <string name="message_backing_track_failed">The backing track could not be loaded. The session plays without it.</string>
+    <string name="mixer_backing_track">Backing track</string>
+    <string name="mixer_backing_hint">Import an audio file from the Library and attach it to this piece to play along.</string>
+    <string name="mixer_backing_offset">Backing offset</string>
+    <string name="mixer_backing_offset_value">%1$+d ms</string>
+    <string name="mixer_backing_offset_step">%1$+d</string>
+    <string name="action_edit_sections">Edit sections</string>
+    <string name="piece_sections">Sections</string>
+    <string name="slicer_new_section">New section</string>
+    <string name="slicer_edit_section">Edit section</string>
+    <string name="slicer_selection">Measures %1$d–%2$d of %3$d</string>
+    <string name="slicer_label">Label</string>
+    <string name="slicer_reset_hint">Changing the measures or the hands resets the Learn progress of this section.</string>
+    <string name="slicer_save">Save</string>
+    <string name="slicer_custom_empty">No custom sections yet. Select measures on the score and save them.</string>
+    <string name="slicer_delete_section">Delete section</string>
+    <string name="slicer_delete_title">Delete section?</string>
+    <string name="slicer_delete_message">\"%1$s\" and its Learn progress will be removed.</string>
+    <string name="slicer_automatic_title">Automatic sections (%1$d)</string>
+    <string name="slicer_regenerate">Regenerate automatic sections</string>
+    <string name="slicer_regenerate_title">Regenerate automatic sections?</string>
+    <string name="slicer_regenerate_message">The Minced, Chopped and Whole sections and their Learn progress will be deleted and created again.</string>
+    <string name="slicer_regenerate_confirm">Regenerate</string>
 </resources>

@@ -43,6 +43,9 @@ interface SectionDao {
     @Query("SELECT * FROM sections WHERE pieceId = :pieceId ORDER BY orderIndex")
     suspend fun getSections(pieceId: Long): List<SectionEntity>
 
+    @Query("DELETE FROM sections WHERE pieceId = :pieceId AND kind != 'CUSTOM'")
+    suspend fun deleteAutomatic(pieceId: Long)
+
     @Query("UPDATE sections SET targetBpm = :targetBpm WHERE id = :id")
     suspend fun updateTargetBpm(id: Long, targetBpm: Double)
 }
@@ -58,4 +61,7 @@ interface StepProgressDao {
 
     @Upsert
     suspend fun upsert(progress: StepProgressEntity)
+
+    @Query("DELETE FROM step_progress WHERE sectionId = :sectionId")
+    suspend fun deleteForSection(sectionId: Long)
 }

@@ -11,14 +11,17 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconToggleButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.openpiano.R
@@ -29,11 +32,16 @@ import com.openpiano.ui.theme.OpenPianoTheme
 import kotlin.math.roundToInt
 
 private val LATENCY_TRIM_RANGE_MS = -100f..200f
+private val BACKING_OFFSET_STEPS_BEFORE_VALUE_MS = listOf(-100, -10)
+private val BACKING_OFFSET_STEPS_AFTER_VALUE_MS = listOf(10, 100)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MixerSheet(
     settings: Settings,
+    hasBackingTrack: Boolean,
+    backingOffsetMs: Long,
+    onBackingOffsetChange: (Int) -> Unit,
     onVolumeChange: (MixerChannel, Float) -> Unit,
     onVolumeChangeFinished: (MixerChannel) -> Unit,
     onMutedChange: (MixerChannel, Boolean) -> Unit,
@@ -58,6 +66,19 @@ fun MixerSheet(
                 onVolumeChangeFinished = { onVolumeChangeFinished(MixerChannel.PIANO) },
                 onMutedChange = { onMutedChange(MixerChannel.PIANO, it) },
             )
+            ChannelRow(
+                name = stringResource(R.string.mixer_backing_track),
+                channel = settings.backing,
+                onVolumeChange = { onVolumeChange(MixerChannel.BACKING, it) },
+                onVolumeChangeFinished = { onVolumeChangeFinished(MixerChannel.BACKING) },
+                onMutedChange = { onMutedChange(MixerChannel.BACKING, it) },
+                enabled = hasBackingTrack,
+            )
+            if (hasBackingTrack) {
+                BackingOffsetRow(backingOffsetMs, onBackingOffsetChange)
+            } else {
+                Text(stringResource(R.string.mixer_backing_hint), style = MaterialTheme.typography.bodySmall)
+            }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.mixer_local_echo), Modifier.weight(1f))
                 Switch(checked = settings.localEcho, onCheckedChange = onLocalEchoChange)
@@ -83,6 +104,7 @@ private fun ChannelRow(
     onVolumeChange: (Float) -> Unit,
     onVolumeChangeFinished: () -> Unit,
     onMutedChange: (Boolean) -> Unit,
+    enabled: Boolean = true,
 ) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(name, Modifier.width(96.dp))
@@ -90,9 +112,10 @@ private fun ChannelRow(
             value = channel.volume,
             onValueChange = onVolumeChange,
             onValueChangeFinished = onVolumeChangeFinished,
+            enabled = enabled,
             modifier = Modifier.weight(1f),
         )
-        IconToggleButton(checked = channel.muted, onCheckedChange = onMutedChange) {
+        IconToggleButton(checked = channel.muted, onCheckedChange = onMutedChange, enabled = enabled) {
             if (channel.muted) {
                 Icon(Icons.AutoMirrored.Filled.VolumeOff, contentDescription = stringResource(R.string.mixer_unmute, name))
             } else {
@@ -102,12 +125,36 @@ private fun ChannelRow(
     }
 }
 
+@Composable
+private fun BackingOffsetRow(offsetMs: Long, onChange: (Int) -> Unit) {
+    Column {
+        Text(stringResource(R.string.mixer_backing_offset))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            BACKING_OFFSET_STEPS_BEFORE_VALUE_MS.forEach { OffsetStepButton(it, onChange) }
+            Text(
+                text = stringResource(R.string.mixer_backing_offset_value, offsetMs),
+                textAlign = TextAlign.Center,
+                modifier = Modifier.weight(1f),
+            )
+            BACKING_OFFSET_STEPS_AFTER_VALUE_MS.forEach { OffsetStepButton(it, onChange) }
+        }
+    }
+}
+
+@Composable
+private fun OffsetStepButton(stepMs: Int, onChange: (Int) -> Unit) {
+    TextButton(onClick = { onChange(stepMs) }) { Text(stringResource(R.string.mixer_backing_offset_step, stepMs)) }
+}
+
 @Preview(showBackground = true)
 @Composable
 private fun MixerSheetPreview() {
     OpenPianoTheme {
         MixerSheet(
             settings = Settings(piano = ChannelSettings(muted = true), latencyTrimMs = 20),
+            hasBackingTrack = true,
+            backingOffsetMs = 40,
+            onBackingOffsetChange = {},
             onVolumeChange = { _, _ -> },
             onVolumeChangeFinished = {},
             onMutedChange = { _, _ -> },

@@ -34,7 +34,9 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -43,6 +45,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,6 +73,7 @@ fun LibraryScreen(
     viewModel: LibraryViewModel,
     onPieceClick: (PieceEntity) -> Unit,
     onLearnClick: (PieceEntity) -> Unit,
+    onSectionsClick: (pieceId: Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -79,8 +83,18 @@ fun LibraryScreen(
     val resources = LocalResources.current
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), viewModel::onFilePicked)
 
+    val currentOnSectionsClick by rememberUpdatedState(onSectionsClick)
+
     LaunchedEffect(viewModel) {
-        viewModel.messages.collect { snackbarHostState.showSnackbar(it.text(resources)) }
+        viewModel.messages.collect { message ->
+            val imported = message as? LibraryMessage.Imported
+            val result = snackbarHostState.showSnackbar(
+                message = message.text(resources),
+                actionLabel = imported?.let { resources.getString(R.string.action_edit_sections) },
+                duration = if (imported == null) SnackbarDuration.Short else SnackbarDuration.Long,
+            )
+            if (imported != null && result == SnackbarResult.ActionPerformed) currentOnSectionsClick(imported.pieceId)
+        }
     }
 
     LibraryContent(
@@ -91,6 +105,7 @@ fun LibraryScreen(
         onImportClick = { picker.launch(IMPORT_MIME_TYPES) },
         onPieceClick = onPieceClick,
         onLearnClick = onLearnClick,
+        onSectionsClick = { onSectionsClick(it.id) },
         onDevicesClick = viewModel::onDevicesClicked,
         onDevicesConfirmed = viewModel::onDevicesConfirmed,
         onDevicesDismissed = viewModel::onDevicesDismissed,
@@ -123,6 +138,7 @@ private fun LibraryContent(
     onImportClick: () -> Unit,
     onPieceClick: (PieceEntity) -> Unit,
     onLearnClick: (PieceEntity) -> Unit,
+    onSectionsClick: (PieceEntity) -> Unit,
     onDevicesClick: () -> Unit,
     onDevicesConfirmed: (input: MidiPortRef, output: MidiPortRef?) -> Unit,
     onDevicesDismissed: () -> Unit,
@@ -177,7 +193,7 @@ private fun LibraryContent(
                     if (uiState.pieces.isEmpty()) {
                         EmptyLibrary()
                     } else {
-                        PieceList(uiState.pieces, onPieceClick, onLearnClick, onDeleteRequested)
+                        PieceList(uiState.pieces, onPieceClick, onLearnClick, onSectionsClick, onDeleteRequested)
                     }
                 }
                 if (uiState.isChoosingBackingTrackTarget) {
@@ -214,6 +230,7 @@ private fun PieceList(
     pieces: List<PieceEntity>,
     onPieceClick: (PieceEntity) -> Unit,
     onLearnClick: (PieceEntity) -> Unit,
+    onSectionsClick: (PieceEntity) -> Unit,
     onDeleteRequested: (PieceEntity) -> Unit,
 ) {
     // The bottom padding keeps the last item reachable above the floating action button.
@@ -223,6 +240,7 @@ private fun PieceList(
                 piece,
                 onClick = { onPieceClick(piece) },
                 onLearnClick = { onLearnClick(piece) },
+                onSectionsClick = { onSectionsClick(piece) },
                 onDeleteClick = { onDeleteRequested(piece) },
             )
         }
@@ -234,6 +252,7 @@ private fun PieceItem(
     piece: PieceEntity,
     onClick: () -> Unit,
     onLearnClick: () -> Unit,
+    onSectionsClick: () -> Unit,
     onDeleteClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -261,6 +280,13 @@ private fun PieceItem(
                         onClick = {
                             menuExpanded = false
                             onLearnClick()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.piece_sections)) },
+                        onClick = {
+                            menuExpanded = false
+                            onSectionsClick()
                         },
                     )
                     DropdownMenuItem(
@@ -341,6 +367,7 @@ private fun LibraryContentPreview() {
             onImportClick = {},
             onPieceClick = {},
             onLearnClick = {},
+            onSectionsClick = {},
             onDevicesClick = {},
             onDevicesConfirmed = { _, _ -> },
             onDevicesDismissed = {},
@@ -365,6 +392,7 @@ private fun EmptyLibraryPreview() {
             onImportClick = {},
             onPieceClick = {},
             onLearnClick = {},
+            onSectionsClick = {},
             onDevicesClick = {},
             onDevicesConfirmed = { _, _ -> },
             onDevicesDismissed = {},

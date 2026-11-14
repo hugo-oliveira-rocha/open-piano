@@ -122,6 +122,9 @@ class TransportClock(private val tempoMap: TempoMap) {
 
     fun tickAt(nowNanos: Long): Double = tempoMap.nanosToTick(state.wrappedMapNanosAt(nowNanos))
 
+    /** Wall-clock time at which the clock, as it is set now, reaches [tick]; loops are not taken into account. */
+    fun wallNanosAt(tick: Double): Long = state.wallNanosAt(tempoMap.tickToNanos(tick))
+
     /** Loop wraps since the last seek or setLoop; 0 without a loop. */
     fun iterationAt(nowNanos: Long): Int = state.iterationAt(nowNanos)
 }

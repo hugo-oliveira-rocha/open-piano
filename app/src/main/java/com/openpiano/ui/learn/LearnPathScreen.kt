@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
@@ -57,11 +58,12 @@ private val GROUP_ORDER = listOf(SectionKind.CUSTOM, SectionKind.MINCED, Section
 fun LearnPathScreen(
     viewModel: LearnViewModel,
     onStepClick: (PathPosition) -> Unit,
+    onEditSections: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    LearnPathContent(uiState, onStepClick, onBack, modifier)
+    LearnPathContent(uiState, onStepClick, onEditSections, onBack, modifier)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -69,6 +71,7 @@ fun LearnPathScreen(
 private fun LearnPathContent(
     uiState: LearnUiState,
     onStepClick: (PathPosition) -> Unit,
+    onEditSections: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -80,6 +83,11 @@ private fun LearnPathContent(
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.session_back))
+                    }
+                },
+                actions = {
+                    IconButton(onClick = onEditSections) {
+                        Icon(Icons.Default.Edit, contentDescription = stringResource(R.string.action_edit_sections))
                     }
                 },
             )
@@ -247,6 +255,7 @@ private fun LearnPathContentPreview() {
                 next = PathPosition(previewSection, LearnStep(HandSelection.LEFT, 60)),
             ),
             onStepClick = {},
+            onEditSections = {},
             onBack = {},
         )
     }

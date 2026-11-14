@@ -95,6 +95,7 @@ class SessionActions(
     val onAccompanyChange: (Boolean) -> Unit,
     val onBpmChange: (Double) -> Unit,
     val onTapTempo: () -> Unit,
+    val onBackingOffsetChange: (Int) -> Unit,
     val onVolumeChange: (MixerChannel, Float) -> Unit,
     val onVolumeChangeFinished: (MixerChannel) -> Unit,
     val onMutedChange: (MixerChannel, Boolean) -> Unit,
@@ -146,6 +147,7 @@ fun SessionScreen(viewModel: SessionViewModel, onBack: () -> Unit, modifier: Mod
             onAccompanyChange = viewModel::onAccompanyChange,
             onBpmChange = viewModel::onBpmChange,
             onTapTempo = viewModel::onTapTempo,
+            onBackingOffsetChange = viewModel::onBackingOffsetChange,
             onVolumeChange = viewModel::onVolumeChange,
             onVolumeChangeFinished = viewModel::onVolumeChangeFinished,
             onMutedChange = viewModel::onMutedChange,
@@ -163,6 +165,7 @@ fun SessionScreen(viewModel: SessionViewModel, onBack: () -> Unit, modifier: Mod
 private fun SessionMessage.text(resources: Resources): String = when (this) {
     SessionMessage.ConnectionLost -> resources.getString(R.string.message_connection_lost)
     SessionMessage.ConnectionFailed -> resources.getString(R.string.message_connection_failed)
+    SessionMessage.BackingTrackFailed -> resources.getString(R.string.message_backing_track_failed)
     is SessionMessage.StepAdvanced -> resources.getString(
         R.string.message_passed_next,
         next.section.label,
@@ -223,6 +226,9 @@ private fun SessionContent(
                 if (showMixer) {
                     MixerSheet(
                         settings = uiState.settings,
+                        hasBackingTrack = uiState.hasBackingTrack,
+                        backingOffsetMs = uiState.backingOffsetMs,
+                        onBackingOffsetChange = actions.onBackingOffsetChange,
                         onVolumeChange = actions.onVolumeChange,
                         onVolumeChangeFinished = actions.onVolumeChangeFinished,
                         onMutedChange = actions.onMutedChange,
@@ -428,6 +434,7 @@ private val previewActions = SessionActions(
     onAccompanyChange = {},
     onBpmChange = {},
     onTapTempo = {},
+    onBackingOffsetChange = {},
     onVolumeChange = { _, _ -> },
     onVolumeChangeFinished = {},
     onMutedChange = { _, _ -> },

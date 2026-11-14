@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.openpiano.audio.AudioEngine
+import com.openpiano.audio.BackingTrackPlayer
 import com.openpiano.data.ChannelSettings
 import com.openpiano.data.MixerChannel
 import com.openpiano.data.PieceDao
@@ -106,12 +107,15 @@ sealed interface SessionUiState {
         val result: TakeResult? = null,
         val deviceDialog: DeviceDialogState? = null,
         val learn: LearnState? = null,
+        val hasBackingTrack: Boolean = false,
+        val backingOffsetMs: Long = 0,
     ) : SessionUiState
 }
 
 sealed interface SessionMessage {
     data object ConnectionLost : SessionMessage
     data object ConnectionFailed : SessionMessage
+    data object BackingTrackFailed : SessionMessage
 
     /** Auto-advance moved on to [next] after a passed step. */
     data class StepAdvanced(val next: PathPosition) : SessionMessage
@@ -146,6 +150,8 @@ class SessionViewModel(
 
     /** Where the cursor rests when the clock is not moving it. Being snapshot state, it redraws the score. */
     private var restingCursorTick by mutableDoubleStateOf(0.0)
+
+    private val backingTrack = BackingTrackPlayer(viewModelScope)
 
     private var controller: SessionController? = null
     private lateinit var piece: PieceEntity
@@ -321,6 +327,15 @@ class SessionViewModel(
         viewModelScope.launch { settingsStore.setMuted(channel, muted) }
     }
 
+    /** Moves the recording against the score; it takes effect with the next take. */
+    fun onBackingOffsetChange(deltaMs: Int) {
+        piece = piece.copy(backingOffsetMs = piece.backingOffsetMs + deltaMs)
+        backingTrack.offsetMs = piece.backingOffsetMs
+        updateReady { it.copy(backingOffsetMs = piece.backingOffsetMs) }
+        val updated = piece
+        viewModelScope.launch { pieceDao.update(updated) }
+    }
+
     fun onLocalEchoChange(enabled: Boolean) {
         updateSettings { it.copy(localEcho = enabled) }
         viewModelScope.launch { settingsStore.setLocalEcho(enabled) }
@@ -357,6 +372,7 @@ class SessionViewModel(
     override fun onCleared() {
         midiConnectionManager.setListener(null)
         controller?.stop()
+        backingTrack.release()
         audioEngine.stop()
     }
 
@@ -403,6 +419,7 @@ class SessionViewModel(
             latencyNanos = { audioEngine.outputLatencyNanos + settings.latencyTrimMs * NANOS_PER_MILLI },
             now = System::nanoTime,
             output = outputFor(noteColors, PlaybackRunner(scheduler)),
+            backingTrack = backingTrack,
         ).also { it.tempoScale = loaded.userBpm / loaded.baseBpm }
         _uiState.value = SessionUiState.Ready(
             score,
@@ -410,7 +427,17 @@ class SessionViewModel(
             settings,
             loaded.userBpm,
             mode = if (start != null) SessionMode.PLAY else SessionMode.PRACTICE,
+            hasBackingTrack = loaded.backingTrackPath != null,
+            backingOffsetMs = loaded.backingOffsetMs,
         )
+        // After the state exists: a file that cannot be loaded clears hasBackingTrack, possibly at once.
+        loaded.backingTrackPath?.let { path ->
+            backingTrack.offsetMs = loaded.backingOffsetMs
+            backingTrack.load(path, score.tempoMap) {
+                updateReady { it.copy(hasBackingTrack = false) }
+                messageChannel.trySend(SessionMessage.BackingTrackFailed)
+            }
+        }
         start?.let(::enterStep)
         // Reading the score needs no keyboard, so the dialog may be dismissed; starting a take re-opens it.
         if (midiConnectionManager.connection.value == null) openDeviceDialog()
@@ -545,6 +572,7 @@ class SessionViewModel(
     private fun applyMixer() {
         audioEngine.metronomeGain = settings.metronome.gain()
         audioEngine.pianoGain = settings.piano.gain()
+        backingTrack.setVolume(settings.backing.gain())
     }
 
     private fun flushBpmSave() {

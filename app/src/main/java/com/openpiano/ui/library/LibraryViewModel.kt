@@ -36,7 +36,7 @@ sealed interface LibraryUiState {
 }
 
 sealed interface LibraryMessage {
-    data class Imported(val title: String) : LibraryMessage
+    data class Imported(val title: String, val pieceId: Long) : LibraryMessage
     data class BackingTrackAttached(val title: String) : LibraryMessage
     data object ScoreRequiredFirst : LibraryMessage
     data object UnsupportedFile : LibraryMessage
@@ -78,7 +78,7 @@ class LibraryViewModel(
             when (importPipeline.inspect(uri)) {
                 ImportFormat.MUSICXML, ImportFormat.MXL, ImportFormat.MIDI -> {
                     val piece = checkNotNull(pieceDao.getById(importPipeline.importScore(uri)))
-                    messageChannel.send(LibraryMessage.Imported(piece.title))
+                    messageChannel.send(LibraryMessage.Imported(piece.title, piece.id))
                 }
                 ImportFormat.AUDIO -> if (pieceDao.observeAll().first().isEmpty()) {
                     messageChannel.send(LibraryMessage.ScoreRequiredFirst)

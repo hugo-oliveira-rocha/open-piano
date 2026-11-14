@@ -18,6 +18,8 @@ import com.openpiano.ui.library.LibraryViewModel
 import com.openpiano.ui.session.LearnTarget
 import com.openpiano.ui.session.SessionScreen
 import com.openpiano.ui.session.SessionViewModel
+import com.openpiano.ui.slicer.SlicerScreen
+import com.openpiano.ui.slicer.SlicerViewModel
 
 private const val ROUTE_LIBRARY = "library"
 private const val ARG_PIECE_ID = "pieceId"
@@ -27,6 +29,7 @@ private const val ARG_SPEED = "speed"
 private const val NO_SECTION = -1L
 private const val ROUTE_SESSION = "session/{$ARG_PIECE_ID}?$ARG_SECTION_ID={$ARG_SECTION_ID}&$ARG_HANDS={$ARG_HANDS}&$ARG_SPEED={$ARG_SPEED}"
 private const val ROUTE_LEARN = "learn/{$ARG_PIECE_ID}"
+private const val ROUTE_SLICER = "slicer/{$ARG_PIECE_ID}"
 
 private fun learnRoute(pieceId: Long, position: PathPosition) =
     "session/$pieceId?$ARG_SECTION_ID=${position.section.id}&$ARG_HANDS=${position.step.hands.name}&$ARG_SPEED=${position.step.speedPercent}"
@@ -48,6 +51,7 @@ fun AppNavHost(container: AppContainer) {
                 viewModel,
                 onPieceClick = { navController.navigate("session/${it.id}") },
                 onLearnClick = { navController.navigate("learn/${it.id}") },
+                onSectionsClick = { navController.navigate("slicer/$it") },
             )
         }
         composable(ROUTE_LEARN, arguments = listOf(navArgument(ARG_PIECE_ID) { type = NavType.LongType })) { entry ->
@@ -58,8 +62,16 @@ fun AppNavHost(container: AppContainer) {
             LearnPathScreen(
                 viewModel,
                 onStepClick = { navController.navigate(learnRoute(pieceId, it)) },
+                onEditSections = { navController.navigate("slicer/$pieceId") },
                 onBack = navController::popBackStack,
             )
+        }
+        composable(ROUTE_SLICER, arguments = listOf(navArgument(ARG_PIECE_ID) { type = NavType.LongType })) { entry ->
+            val pieceId = checkNotNull(entry.arguments?.getLong(ARG_PIECE_ID))
+            val viewModel = viewModel {
+                SlicerViewModel(pieceId, container.pieceDao, container.sectionDao, container.stepProgressDao)
+            }
+            SlicerScreen(viewModel, onBack = navController::popBackStack)
         }
         composable(
             ROUTE_SESSION,

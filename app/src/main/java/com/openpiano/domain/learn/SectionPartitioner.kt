@@ -45,9 +45,10 @@ object SectionPartitioner {
             (if (start == firstFull) 0 else start)..minOf(start + size - 1, measureCount - 1)
         }
 
-    private fun label(kind: SectionKind, range: IntRange): String = when {
-        kind == SectionKind.WHOLE -> "Whole piece"
-        range.first == range.last -> "Bar ${range.first + 1}"
-        else -> "Bars ${range.first + 1}–${range.last + 1}"
-    }
+    private fun label(kind: SectionKind, range: IntRange): String =
+        if (kind == SectionKind.WHOLE) "Whole piece" else barsLabel(range)
 }
+
+/** "Bar 3" or "Bars 3–4": the 0-based [range] is counted from 1, like the results of a take. */
+internal fun barsLabel(range: IntRange): String =
+    if (range.first == range.last) "Bar ${range.first + 1}" else "Bars ${range.first + 1}–${range.last + 1}"

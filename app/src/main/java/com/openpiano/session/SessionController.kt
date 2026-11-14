@@ -68,6 +68,9 @@ private const val DEFAULT_LOOP_MEASURES = 4
  * with the [scheduler] sounding the metronome and the accompaniment, and judges every key press at the position the
  * player was hearing when pressing: the press time minus [latencyNanos].
  *
+ * A [backingTrack] is started with every Play pass, at the position of the take's first tick, and stopped with the take.
+ * Practice has no clock to keep it in sync, so it stays silent there.
+ *
  * Not thread safe: call everything from one thread. [now] is the time base of the clock and of the press timestamps.
  * Changing hands, accompaniment or loop stops a running take; moving the start position is ignored while one runs.
  */
@@ -78,6 +81,7 @@ class SessionController(
     private val latencyNanos: () -> Long,
     private val now: () -> Long,
     private val output: SessionOutput,
+    private val backingTrack: BackingTrack = NoBackingTrack,
 ) {
     private sealed interface Take {
         class Practice(val engine: WaitModeEngine) : Take
@@ -205,6 +209,7 @@ class SessionController(
         if (take is Take.Play) {
             clock.pause(now())
             scheduler.reset()
+            backingTrack.stop()
         }
         take = null
         output.onRunningChanged(false)
@@ -260,6 +265,7 @@ class SessionController(
         scheduler.playLeftHand = accompany && !hands.includes(Hand.LEFT)
         scheduler.reset()
         clock.start(at)
+        backingTrack.startAt(firstTick, clock.wallNanosAt(firstTick.toDouble()), tempoScale)
     }
 
     private fun endPlayPass(play: Take.Play) {

@@ -116,13 +116,29 @@ private class RecordingOutput : SessionOutput {
     }
 }
 
+private class RecordingBackingTrack : BackingTrack {
+    class Start(val tick: Int, val wallNanos: Long, val tempoScale: Double)
+
+    val starts = mutableListOf<Start>()
+    var stops = 0
+
+    override fun startAt(tick: Int, wallNanos: Long, tempoScale: Double) {
+        starts += Start(tick, wallNanos, tempoScale)
+    }
+
+    override fun stop() {
+        stops++
+    }
+}
+
 private class Fixture(latencyNanos: Long = LATENCY, val score: Score = testScore()) {
     val clock = TransportClock(score.tempoMap)
     val sink = RecordingSink()
     val scheduler = PlaybackScheduler(score, clock, sink)
     val output = RecordingOutput()
+    val backing = RecordingBackingTrack()
     var nowNanos = START
-    val controller = SessionController(score, clock, scheduler, { latencyNanos }, { nowNanos }, output)
+    val controller = SessionController(score, clock, scheduler, { latencyNanos }, { nowNanos }, output, backing)
 
     /** Wall time of the first tick of a take started at [START] (after the one-measure count-in). */
     val takeStartNanos = START + MEASURE_NANOS
@@ -493,6 +509,78 @@ class SessionControllerPlayTest {
 
         assertEquals(MEASURE_TICKS.toDouble(), f.controller.playCursorTick(START)!!, 1e-6)
         assertEquals(MEASURE_TICKS + 960.0, f.controller.playCursorTick(f.takeStartNanos + LATENCY + MEASURE_NANOS / 2)!!, 1e-6)
+    }
+}
+
+class SessionControllerBackingTest {
+    private val f = Fixture()
+
+    @Test
+    fun whenPlayTakeStarts_thenBackingStartsAtTheFirstTickWhenTheCountInEnds() {
+        f.controller.tapMeasure(1)
+
+        f.controller.start(SessionMode.PLAY)
+
+        val start = f.backing.starts.single()
+        assertEquals(MEASURE_TICKS, start.tick)
+        assertEquals(f.takeStartNanos.toDouble(), start.wallNanos.toDouble(), TOLERANCE.toDouble())
+        assertEquals(1.0, start.tempoScale, 0.0)
+    }
+
+    @Test
+    fun whenTempoScaleIsSet_thenBackingStartsWithItAndTheCountInTakesLonger() {
+        f.controller.tempoScale = 0.5
+
+        f.controller.start(SessionMode.PLAY)
+
+        val start = f.backing.starts.single()
+        assertEquals(0.5, start.tempoScale, 0.0)
+        assertEquals((START + 2 * MEASURE_NANOS).toDouble(), start.wallNanos.toDouble(), TOLERANCE.toDouble())
+    }
+
+    @Test
+    fun whenLoopPassRepeats_thenBackingRestartsAtTheLoopStartAfterTheNewCountIn() {
+        f.controller.setHands(HandSelection.RIGHT)
+        f.controller.setLoop(3..3)
+        f.controller.start(SessionMode.PLAY)
+        val endNanos = f.takeStartNanos + MEASURE_NANOS + LATENCY + MATCH_WINDOW + MS
+        f.nowNanos = endNanos
+
+        f.controller.tick(endNanos)
+
+        assertEquals(2, f.backing.starts.size)
+        val second = f.backing.starts.last()
+        assertEquals(3 * MEASURE_TICKS, second.tick)
+        assertEquals((endNanos + MEASURE_NANOS).toDouble(), second.wallNanos.toDouble(), TOLERANCE.toDouble())
+        assertEquals(0, f.backing.stops)
+    }
+
+    @Test
+    fun whenTakeIsStopped_thenBackingStops() {
+        f.controller.start(SessionMode.PLAY)
+
+        f.controller.stop()
+
+        assertEquals(1, f.backing.stops)
+    }
+
+    @Test
+    fun whenTakeFinishes_thenBackingStops() {
+        f.controller.tapMeasure(3)
+        f.controller.start(SessionMode.PLAY)
+
+        f.controller.tick(f.takeStartNanos + MEASURE_NANOS + LATENCY + MATCH_WINDOW + MS)
+
+        assertEquals(1, f.output.results.size)
+        assertEquals(1, f.backing.stops)
+    }
+
+    @Test
+    fun whenPracticeRuns_thenBackingIsNeverStarted() {
+        f.controller.start(SessionMode.PRACTICE)
+        f.controller.stop()
+
+        assertTrue(f.backing.starts.isEmpty())
     }
 }
 
