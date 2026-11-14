@@ -16,7 +16,7 @@ class AppContainer(context: Context) {
     val sectionDao = database.sectionDao()
     val stepProgressDao = database.stepProgressDao()
     val settingsStore = SettingsStore(context)
-    val importPipeline = ImportPipeline(context, pieceDao)
+    val importPipeline = ImportPipeline(context, pieceDao, sectionDao)
     val midiConnectionManager = MidiConnectionManager(context)
     val deviceConnector = DeviceConnector(midiConnectionManager, settingsStore)
     val audioEngine = AudioEngine(context)

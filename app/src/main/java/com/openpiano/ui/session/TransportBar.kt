@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.SkipNext
@@ -21,16 +22,20 @@ import androidx.compose.ui.tooling.preview.Preview
 import com.openpiano.R
 import com.openpiano.ui.theme.OpenPianoTheme
 
-/** Starting or stopping a take, and moving the start position. The position cannot move during a take. */
+/**
+ * Starting or stopping a take, and moving the start position. The position cannot move during a take.
+ * [trailing] is the last control: the loop toggle of a free session or the auto-advance toggle of a Learn session.
+ */
 @Composable
 fun TransportBar(
     isRunning: Boolean,
-    loopEnabled: Boolean,
+    nextEnabled: Boolean,
+    nextDescription: String,
     onBackToStart: () -> Unit,
     onPlayStopClick: () -> Unit,
-    onNextMeasure: () -> Unit,
-    onLoopToggle: () -> Unit,
+    onNext: () -> Unit,
     modifier: Modifier = Modifier,
+    trailing: @Composable () -> Unit,
 ) {
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -47,12 +52,24 @@ fun TransportBar(
                 Icon(Icons.Default.PlayArrow, contentDescription = stringResource(R.string.transport_start))
             }
         }
-        IconButton(onClick = onNextMeasure, enabled = !isRunning) {
-            Icon(Icons.Default.SkipNext, contentDescription = stringResource(R.string.transport_next_measure))
+        IconButton(onClick = onNext, enabled = nextEnabled) {
+            Icon(Icons.Default.SkipNext, contentDescription = nextDescription)
         }
-        FilledIconToggleButton(checked = loopEnabled, onCheckedChange = { onLoopToggle() }) {
-            Icon(Icons.Default.Repeat, contentDescription = stringResource(R.string.transport_loop))
-        }
+        trailing()
+    }
+}
+
+@Composable
+fun LoopToggleButton(loopEnabled: Boolean, onLoopToggle: () -> Unit) {
+    FilledIconToggleButton(checked = loopEnabled, onCheckedChange = { onLoopToggle() }) {
+        Icon(Icons.Default.Repeat, contentDescription = stringResource(R.string.transport_loop))
+    }
+}
+
+@Composable
+fun AutoAdvanceToggleButton(autoAdvance: Boolean, onAutoAdvanceChange: (Boolean) -> Unit) {
+    FilledIconToggleButton(checked = autoAdvance, onCheckedChange = onAutoAdvanceChange) {
+        Icon(Icons.Default.FastForward, contentDescription = stringResource(R.string.transport_auto_advance))
     }
 }
 
@@ -62,11 +79,13 @@ private fun TransportBarPreview() {
     OpenPianoTheme {
         TransportBar(
             isRunning = false,
-            loopEnabled = true,
+            nextEnabled = true,
+            nextDescription = stringResource(R.string.transport_next_measure),
             onBackToStart = {},
             onPlayStopClick = {},
-            onNextMeasure = {},
-            onLoopToggle = {},
-        )
+            onNext = {},
+        ) {
+            LoopToggleButton(loopEnabled = true, onLoopToggle = {})
+        }
     }
 }

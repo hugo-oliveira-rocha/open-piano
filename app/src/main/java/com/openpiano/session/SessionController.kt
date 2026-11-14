@@ -19,6 +19,9 @@ import com.openpiano.transport.TransportClock
 
 enum class SessionMode { PRACTICE, PLAY }
 
+/** What a looping Play take does once a pass has ended. */
+enum class AfterPass { REPEAT, FINISH }
+
 data class PlayCounters(val correct: Int = 0, val wrongNote: Int = 0, val early: Int = 0, val late: Int = 0)
 
 /** A note that was not played correctly; [verdict] is never [Verdict.CORRECT]. */
@@ -49,8 +52,8 @@ interface SessionOutput {
     /** [press] is the judgement of the key press that caused the update, null if only missed notes did. */
     fun onPlayProgress(counters: PlayCounters, press: Judgement?)
 
-    /** A Play pass ended and, because of the loop, the next one is about to start. */
-    fun onPassCompleted(report: PerformanceReport)
+    /** A Play pass of a loop ended; the answer is whether the next pass starts or the take finishes with this one. */
+    fun onPassCompleted(report: PerformanceReport): AfterPass
 
     fun onFinished(result: TakeResult)
 }
@@ -262,8 +265,7 @@ class SessionController(
     private fun endPlayPass(play: Take.Play) {
         play.engine.finish().forEach { judge(play, it) }
         val report = play.engine.report()
-        if (loopMeasures != null) {
-            output.onPassCompleted(report)
+        if (loopMeasures != null && output.onPassCompleted(report) == AfterPass.REPEAT) {
             startPlayPass()
         } else {
             halt()

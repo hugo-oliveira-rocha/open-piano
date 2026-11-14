@@ -11,6 +11,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -34,16 +35,31 @@ private const val NANOS_PER_MILLI = 1_000_000.0
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ResultsSheet(result: TakeResult, onRetry: () -> Unit, onClose: () -> Unit) {
+fun ResultsSheet(
+    result: TakeResult,
+    passedStep: PassedStep?,
+    onRetry: () -> Unit,
+    onNextStep: () -> Unit,
+    onClose: () -> Unit,
+) {
     ModalBottomSheet(onDismissRequest = onClose) {
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (passedStep != null) {
+                Text(stringResource(R.string.results_passed), style = MaterialTheme.typography.headlineSmall)
+                if (passedStep.next == null) Text(stringResource(R.string.results_path_complete))
+            }
             when (result) {
                 is TakeResult.Practice -> PracticeSummary(result.report)
                 is TakeResult.Play -> PlaySummary(result.report, result.errors, Modifier.weight(1f, fill = false))
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
                 TextButton(onClick = onClose) { Text(stringResource(R.string.results_close)) }
-                Button(onClick = onRetry) { Text(stringResource(R.string.results_retry)) }
+                if (passedStep?.next != null) {
+                    OutlinedButton(onClick = onRetry) { Text(stringResource(R.string.results_retry)) }
+                    Button(onClick = onNextStep) { Text(stringResource(R.string.results_next_step)) }
+                } else {
+                    Button(onClick = onRetry) { Text(stringResource(R.string.results_retry)) }
+                }
             }
         }
     }

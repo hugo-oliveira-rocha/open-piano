@@ -14,26 +14,32 @@ import com.openpiano.domain.model.Hand
 import com.openpiano.domain.model.HandSelection
 import com.openpiano.ui.theme.OpenPianoTheme
 
-/** Which hands are evaluated, and whether the app plays the other one. There is nothing to accompany with both on. */
+/**
+ * Which hands are evaluated, and whether the app plays the other one. There is nothing to accompany with both on.
+ * A Learn step fixes the hands, so [handsEditable] is false there.
+ */
 @Composable
 fun HandsToggles(
     hands: HandSelection,
     accompany: Boolean,
+    handsEditable: Boolean,
     onHandToggle: (Hand) -> Unit,
     onAccompanyChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(
-            selected = hands.includes(Hand.RIGHT),
-            onClick = { onHandToggle(Hand.RIGHT) },
-            label = { Text(stringResource(R.string.hands_right)) },
-        )
-        FilterChip(
-            selected = hands.includes(Hand.LEFT),
-            onClick = { onHandToggle(Hand.LEFT) },
-            label = { Text(stringResource(R.string.hands_left)) },
-        )
+        if (handsEditable) {
+            FilterChip(
+                selected = hands.includes(Hand.RIGHT),
+                onClick = { onHandToggle(Hand.RIGHT) },
+                label = { Text(stringResource(R.string.hands_right)) },
+            )
+            FilterChip(
+                selected = hands.includes(Hand.LEFT),
+                onClick = { onHandToggle(Hand.LEFT) },
+                label = { Text(stringResource(R.string.hands_left)) },
+            )
+        }
         FilterChip(
             selected = accompany && hands != HandSelection.BOTH,
             onClick = { onAccompanyChange(!accompany) },
@@ -50,6 +56,7 @@ private fun HandsTogglesPreview() {
         HandsToggles(
             hands = HandSelection.RIGHT,
             accompany = true,
+            handsEditable = true,
             onHandToggle = {},
             onAccompanyChange = {},
         )

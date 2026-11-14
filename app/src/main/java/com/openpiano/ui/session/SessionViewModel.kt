@@ -10,13 +10,23 @@ import com.openpiano.data.ChannelSettings
 import com.openpiano.data.MixerChannel
 import com.openpiano.data.PieceDao
 import com.openpiano.data.PieceEntity
+import com.openpiano.data.SectionDao
 import com.openpiano.data.Settings
 import com.openpiano.data.SettingsStore
+import com.openpiano.data.StepProgressDao
+import com.openpiano.data.StepProgressEntity
+import com.openpiano.data.toRecords
 import com.openpiano.domain.eval.Judgement
 import com.openpiano.domain.eval.PerformanceReport
+import com.openpiano.domain.learn.LearnPath
+import com.openpiano.domain.learn.LearnProgress
+import com.openpiano.domain.learn.PassDecision
+import com.openpiano.domain.learn.PathPosition
 import com.openpiano.domain.model.Hand
 import com.openpiano.domain.model.HandSelection
+import com.openpiano.domain.model.LearnStep
 import com.openpiano.domain.model.Score
+import com.openpiano.domain.model.Section
 import com.openpiano.importer.ImportException
 import com.openpiano.importer.ScoreLoader
 import com.openpiano.midi.MidiConnectionManager
@@ -25,6 +35,7 @@ import com.openpiano.midi.MidiPortRef
 import com.openpiano.notation.render.NoteColor
 import com.openpiano.notation.render.NoteColorState
 import com.openpiano.notation.view.ScoreViewMode
+import com.openpiano.session.AfterPass
 import com.openpiano.session.MAX_BPM
 import com.openpiano.session.MIN_BPM
 import com.openpiano.session.PlayCounters
@@ -55,6 +66,21 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 
+/** The Learn step being played; null for a free session. */
+data class LearnState(
+    val section: Section,
+    val step: LearnStep,
+    /** Whether a later step of the path is unlocked, so that skipping ahead is possible. */
+    val canSkip: Boolean,
+    val passed: PassedStep? = null,
+)
+
+/** The step was passed and its take ended; [next] is null when every step of the path is mastered. */
+data class PassedStep(val next: PathPosition?)
+
+/** The step of a section that a Learn session opens on. */
+class LearnTarget(val sectionId: Long, val step: LearnStep)
+
 sealed interface SessionUiState {
     data object Loading : SessionUiState
 
@@ -65,6 +91,7 @@ sealed interface SessionUiState {
         val score: Score,
         val noteColors: NoteColorState,
         val settings: Settings,
+        /** What the tempo control edits: the tempo of the piece, or the target tempo of the section in Learn mode. */
         val userBpm: Double,
         val mode: SessionMode = SessionMode.PRACTICE,
         val isRunning: Boolean = false,
@@ -78,12 +105,16 @@ sealed interface SessionUiState {
         val lastPass: PerformanceReport? = null,
         val result: TakeResult? = null,
         val deviceDialog: DeviceDialogState? = null,
+        val learn: LearnState? = null,
     ) : SessionUiState
 }
 
 sealed interface SessionMessage {
     data object ConnectionLost : SessionMessage
     data object ConnectionFailed : SessionMessage
+
+    /** Auto-advance moved on to [next] after a passed step. */
+    data class StepAdvanced(val next: PathPosition) : SessionMessage
 }
 
 /** A key press or release from the keyboard, with the time the keyboard reported it. */
@@ -92,10 +123,14 @@ private class KeyEvent(val pitch: Int, val isDown: Boolean, val timestampNanos: 
 private const val TICK_INTERVAL_MS = 16L
 private const val BPM_SAVE_DELAY_MS = 500L
 private const val NANOS_PER_MILLI = 1_000_000L
+private const val PERCENT = 100.0
 
 class SessionViewModel(
     private val pieceId: Long,
+    private val learnTarget: LearnTarget?,
     private val pieceDao: PieceDao,
+    private val sectionDao: SectionDao,
+    private val stepProgressDao: StepProgressDao,
     private val settingsStore: SettingsStore,
     private val midiConnectionManager: MidiConnectionManager,
     private val deviceConnector: DeviceConnector,
@@ -116,6 +151,12 @@ class SessionViewModel(
     private lateinit var piece: PieceEntity
     private var tickJob: Job? = null
     private var bpmSaveJob: Job? = null
+
+    /** Null in a free session. */
+    private var learnProgress: LearnProgress? = null
+
+    /** The step that follows a passed one once the take has ended with it. */
+    private var pendingAdvance: PathPosition? = null
     private val tapTempo = TapTempo()
 
     // Read on the MIDI and playback threads.
@@ -171,10 +212,7 @@ class SessionViewModel(
     fun onStop() {
         controller?.stop()
         audioEngine.stop()
-        if (bpmSaveJob?.isActive == true) {
-            bpmSaveJob?.cancel()
-            saveBpm()
-        }
+        flushBpmSave()
     }
 
     fun onModeChange(mode: SessionMode) {
@@ -199,8 +237,9 @@ class SessionViewModel(
         controller?.nextMeasure()
     }
 
+    /** A Learn pass must cover the whole section, so it always starts at its first measure. */
     fun onMeasureTap(measureIndex: Int) {
-        controller?.tapMeasure(measureIndex)
+        if (learnProgress == null) controller?.tapMeasure(measureIndex)
     }
 
     fun onLoopToggle() {
@@ -208,7 +247,21 @@ class SessionViewModel(
     }
 
     fun onLoopChange(measures: IntRange) {
-        controller?.setLoop(measures)
+        if (learnProgress == null) controller?.setLoop(measures)
+    }
+
+    fun onNextStep() {
+        val learn = (_uiState.value as? SessionUiState.Ready)?.learn ?: return
+        learnProgress?.nextUnlocked(learn.section, learn.step)?.let(::enterStep)
+    }
+
+    fun onPassedNextStep() {
+        (_uiState.value as? SessionUiState.Ready)?.learn?.passed?.next?.let(::enterStep)
+    }
+
+    fun onAutoAdvanceChange(enabled: Boolean) {
+        updateSettings { it.copy(autoAdvance = enabled) }
+        viewModelScope.launch { settingsStore.setAutoAdvance(enabled) }
     }
 
     fun onHandToggle(hand: Hand) {
@@ -232,14 +285,20 @@ class SessionViewModel(
 
     fun onBpmChange(bpm: Double) {
         val controller = controller ?: return
+        val learn = (_uiState.value as? SessionUiState.Ready)?.learn
         val clamped = bpm.coerceIn(MIN_BPM.toDouble(), MAX_BPM.toDouble())
-        piece = piece.copy(userBpm = clamped)
-        controller.tempoScale = clamped / piece.baseBpm
+        if (learn == null) {
+            piece = piece.copy(userBpm = clamped)
+            controller.tempoScale = clamped / piece.baseBpm
+        } else {
+            learnProgress = learnProgress?.withTargetBpm(learn.section.id, clamped)
+            controller.tempoScale = learnTempoScale(clamped, learn.step)
+        }
         updateReady { it.copy(userBpm = clamped) }
         bpmSaveJob?.cancel()
         bpmSaveJob = viewModelScope.launch {
             delay(BPM_SAVE_DELAY_MS)
-            pieceDao.update(piece)
+            saveBpm()
         }
     }
 
@@ -316,6 +375,20 @@ class SessionViewModel(
             _uiState.value = SessionUiState.Failed(null)
             return
         }
+        var start: PathPosition? = null
+        if (learnTarget != null) {
+            val progress = LearnProgress(
+                score,
+                sectionDao.getSections(pieceId).map { it.toDomain() },
+                stepProgressDao.observeProgress(pieceId).first().toRecords(),
+            )
+            start = progress.positionOf(learnTarget.sectionId, learnTarget.step)
+            if (start == null) {
+                _uiState.value = SessionUiState.Failed(null)
+                return
+            }
+            learnProgress = progress
+        }
         piece = loaded
         settings = settingsStore.settings.first()
         applyMixer()
@@ -331,7 +404,14 @@ class SessionViewModel(
             now = System::nanoTime,
             output = outputFor(noteColors, PlaybackRunner(scheduler)),
         ).also { it.tempoScale = loaded.userBpm / loaded.baseBpm }
-        _uiState.value = SessionUiState.Ready(score, noteColors, settings, loaded.userBpm)
+        _uiState.value = SessionUiState.Ready(
+            score,
+            noteColors,
+            settings,
+            loaded.userBpm,
+            mode = if (start != null) SessionMode.PLAY else SessionMode.PRACTICE,
+        )
+        start?.let(::enterStep)
         // Reading the score needs no keyboard, so the dialog may be dismissed; starting a take re-opens it.
         if (midiConnectionManager.connection.value == null) openDeviceDialog()
     }
@@ -345,6 +425,55 @@ class SessionViewModel(
         updateReady { it.copy(lastPress = null, lastPass = null, result = null) }
         controller?.start(ready.mode)
     }
+
+    /** Stops and points the controller at the step: the measures of its section as the loop, its hands and its tempo. */
+    private fun enterStep(position: PathPosition) {
+        val controller = controller ?: return
+        val progress = learnProgress ?: return
+        val (section, step) = position
+        flushBpmSave()
+        controller.setHands(step.hands)
+        controller.setLoop(section.startMeasure..section.endMeasure)
+        controller.backToStart()
+        controller.tempoScale = learnTempoScale(section.targetBpm, step)
+        updateReady {
+            it.copy(
+                hands = step.hands,
+                userBpm = section.targetBpm,
+                lastPress = null,
+                lastPass = null,
+                result = null,
+                learn = LearnState(section, step, canSkip = progress.nextUnlocked(section, step) != null),
+            )
+        }
+    }
+
+    /** Records the pass of the current step; the answer says whether the loop plays on. */
+    private fun onLearnPass(learn: LearnState, accuracy: Float): AfterPass {
+        val progress = checkNotNull(learnProgress)
+        val record = LearnPath.recordResult(progress.recordOf(learn.section, learn.step), accuracy)
+        val updated = progress.withRecord(learn.section, learn.step, record)
+        learnProgress = updated
+        val entity = StepProgressEntity(
+            sectionId = learn.section.id,
+            hands = learn.step.hands,
+            speedPercent = learn.step.speedPercent,
+            bestAccuracy = record.bestAccuracy,
+            passed = record.passed,
+            updatedAt = System.currentTimeMillis(),
+        )
+        viewModelScope.launch { stepProgressDao.upsert(entity) }
+        val decision = LearnPath.afterPass(accuracy, settings.autoAdvance, updated.next(learn.section))
+        val passed = (decision as? PassDecision.Finish)?.let { PassedStep(it.next) }
+        updateReady {
+            it.copy(learn = learn.copy(canSkip = updated.nextUnlocked(learn.section, learn.step) != null, passed = passed))
+        }
+        if (decision is PassDecision.Advance) pendingAdvance = decision.next
+        return if (decision == PassDecision.Repeat) AfterPass.REPEAT else AfterPass.FINISH
+    }
+
+    private fun learnTempoScale(targetBpm: Double, step: LearnStep) =
+        targetBpm * step.speedPercent / PERCENT / piece.baseBpm
 
     private fun openDeviceDialog() {
         viewModelScope.launch {
@@ -384,9 +513,24 @@ class SessionViewModel(
         override fun onPlayProgress(counters: PlayCounters, press: Judgement?) =
             updateReady { it.copy(counters = counters, lastPress = press ?: it.lastPress) }
 
-        override fun onPassCompleted(report: PerformanceReport) = updateReady { it.copy(lastPass = report) }
+        override fun onPassCompleted(report: PerformanceReport): AfterPass {
+            updateReady { it.copy(lastPass = report) }
+            val learn = (_uiState.value as? SessionUiState.Ready)?.learn ?: return AfterPass.REPEAT
+            return onLearnPass(learn, report.accuracy)
+        }
 
-        override fun onFinished(result: TakeResult) = updateReady { it.copy(result = result) }
+        override fun onFinished(result: TakeResult) {
+            val next = pendingAdvance
+            if (next == null) {
+                updateReady { it.copy(result = result) }
+                return
+            }
+            // The take has ended, so the controller may be reconfigured and started again from here.
+            pendingAdvance = null
+            enterStep(next)
+            messageChannel.trySend(SessionMessage.StepAdvanced(next))
+            startTake()
+        }
     }
 
     private fun updateReady(transform: (SessionUiState.Ready) -> SessionUiState.Ready) =
@@ -403,8 +547,21 @@ class SessionViewModel(
         audioEngine.pianoGain = settings.piano.gain()
     }
 
+    private fun flushBpmSave() {
+        if (bpmSaveJob?.isActive == true) {
+            bpmSaveJob?.cancel()
+            saveBpm()
+        }
+    }
+
+    /** Saves what the tempo control shows: to the section in Learn mode, else to the piece. */
     private fun saveBpm() {
-        viewModelScope.launch { pieceDao.update(piece) }
+        val ready = _uiState.value as? SessionUiState.Ready ?: return
+        val sectionId = ready.learn?.section?.id
+        val piece = piece
+        viewModelScope.launch {
+            if (sectionId == null) pieceDao.update(piece) else sectionDao.updateTargetBpm(sectionId, ready.userBpm)
+        }
     }
 
     private fun ChannelSettings.gain() = if (muted) 0f else volume

@@ -54,6 +54,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.openpiano.R
 import com.openpiano.data.MixerChannel
 import com.openpiano.data.Settings
+import com.openpiano.domain.learn.LearnPath
 import com.openpiano.domain.model.Hand
 import com.openpiano.domain.model.KeySignature
 import com.openpiano.domain.model.Measure
@@ -71,6 +72,7 @@ import com.openpiano.notation.view.ScoreView
 import com.openpiano.notation.view.ScoreViewMode
 import com.openpiano.session.SessionMode
 import com.openpiano.ui.devices.DeviceConfirmationDialog
+import com.openpiano.ui.learn.labelRes
 import com.openpiano.ui.theme.OpenPianoTheme
 
 /** Everything the session screen can ask for; the stateless content has no other way to reach the view model. */
@@ -84,6 +86,8 @@ class SessionActions(
     val onBackToStart: () -> Unit,
     val onPlayStopClick: () -> Unit,
     val onNextMeasure: () -> Unit,
+    val onNextStep: () -> Unit,
+    val onAutoAdvanceChange: (Boolean) -> Unit,
     val onLoopToggle: () -> Unit,
     val onLoopChange: (IntRange) -> Unit,
     val onMeasureTap: (Int) -> Unit,
@@ -98,6 +102,7 @@ class SessionActions(
     val onLatencyTrimChange: (Int) -> Unit,
     val onLatencyTrimChangeFinished: () -> Unit,
     val onRetry: () -> Unit,
+    val onResultsNextStep: () -> Unit,
     val onResultsClose: () -> Unit,
 )
 
@@ -132,6 +137,8 @@ fun SessionScreen(viewModel: SessionViewModel, onBack: () -> Unit, modifier: Mod
             onBackToStart = viewModel::onBackToStart,
             onPlayStopClick = viewModel::onPlayStopClick,
             onNextMeasure = viewModel::onNextMeasure,
+            onNextStep = viewModel::onNextStep,
+            onAutoAdvanceChange = viewModel::onAutoAdvanceChange,
             onLoopToggle = viewModel::onLoopToggle,
             onLoopChange = viewModel::onLoopChange,
             onMeasureTap = viewModel::onMeasureTap,
@@ -146,6 +153,7 @@ fun SessionScreen(viewModel: SessionViewModel, onBack: () -> Unit, modifier: Mod
             onLatencyTrimChange = viewModel::onLatencyTrimChange,
             onLatencyTrimChangeFinished = viewModel::onLatencyTrimChangeFinished,
             onRetry = viewModel::onRetry,
+            onResultsNextStep = viewModel::onPassedNextStep,
             onResultsClose = viewModel::onResultsDismissed,
         )
     }
@@ -155,6 +163,12 @@ fun SessionScreen(viewModel: SessionViewModel, onBack: () -> Unit, modifier: Mod
 private fun SessionMessage.text(resources: Resources): String = when (this) {
     SessionMessage.ConnectionLost -> resources.getString(R.string.message_connection_lost)
     SessionMessage.ConnectionFailed -> resources.getString(R.string.message_connection_failed)
+    is SessionMessage.StepAdvanced -> resources.getString(
+        R.string.message_passed_next,
+        next.section.label,
+        resources.getString(next.step.hands.labelRes()),
+        next.step.speedPercent,
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -218,7 +232,9 @@ private fun SessionContent(
                         onDismiss = { showMixer = false },
                     )
                 }
-                uiState.result?.let { ResultsSheet(it, actions.onRetry, actions.onResultsClose) }
+                uiState.result?.let {
+                    ResultsSheet(it, uiState.learn?.passed, actions.onRetry, actions.onResultsNextStep, actions.onResultsClose)
+                }
                 uiState.deviceDialog?.let {
                     DeviceConfirmationDialog(
                         ports = ports,
@@ -286,26 +302,44 @@ private fun ScorePane(
 
 @Composable
 private fun Controls(state: SessionUiState.Ready, actions: SessionActions, modifier: Modifier = Modifier) {
+    val learn = state.learn
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        ModeSelector(state.mode, actions.onModeChange)
+        if (learn == null) ModeSelector(state.mode, actions.onModeChange) else LearnBanner(learn, state.userBpm)
         if (state.mode == SessionMode.PLAY) {
-            FeedbackIndicator(state.counters, state.lastPress, state.lastPass)
+            FeedbackIndicator(
+                counters = state.counters,
+                press = state.lastPress,
+                lastPass = state.lastPass,
+                neededAccuracy = learn?.let { LearnPath.PASS_ACCURACY },
+            )
         }
         TransportBar(
             isRunning = state.isRunning,
-            loopEnabled = state.loopMeasures != null,
+            nextEnabled = !state.isRunning && (learn?.canSkip ?: true),
+            nextDescription = stringResource(if (learn == null) R.string.transport_next_measure else R.string.transport_next_step),
             onBackToStart = actions.onBackToStart,
             onPlayStopClick = actions.onPlayStopClick,
-            onNextMeasure = actions.onNextMeasure,
-            onLoopToggle = actions.onLoopToggle,
-        )
+            onNext = if (learn == null) actions.onNextMeasure else actions.onNextStep,
+        ) {
+            if (learn == null) {
+                LoopToggleButton(loopEnabled = state.loopMeasures != null, onLoopToggle = actions.onLoopToggle)
+            } else {
+                AutoAdvanceToggleButton(state.settings.autoAdvance, actions.onAutoAdvanceChange)
+            }
+        }
         TempoControl(
             bpm = state.userBpm,
             enabled = !(state.isRunning && state.mode == SessionMode.PLAY),
             onBpmChange = actions.onBpmChange,
             onTapTempo = actions.onTapTempo,
         )
-        HandsToggles(state.hands, state.accompany, actions.onHandToggle, actions.onAccompanyChange)
+        HandsToggles(
+            hands = state.hands,
+            accompany = state.accompany,
+            handsEditable = learn == null,
+            onHandToggle = actions.onHandToggle,
+            onAccompanyChange = actions.onAccompanyChange,
+        )
     }
 }
 
@@ -385,6 +419,8 @@ private val previewActions = SessionActions(
     onBackToStart = {},
     onPlayStopClick = {},
     onNextMeasure = {},
+    onNextStep = {},
+    onAutoAdvanceChange = {},
     onLoopToggle = {},
     onLoopChange = {},
     onMeasureTap = {},
@@ -399,6 +435,7 @@ private val previewActions = SessionActions(
     onLatencyTrimChange = {},
     onLatencyTrimChangeFinished = {},
     onRetry = {},
+    onResultsNextStep = {},
     onResultsClose = {},
 )
 

@@ -7,6 +7,9 @@ import com.openpiano.R
 import com.openpiano.data.PieceDao
 import com.openpiano.data.PieceEntity
 import com.openpiano.data.PieceFormat
+import com.openpiano.data.SectionDao
+import com.openpiano.data.toEntity
+import com.openpiano.domain.learn.SectionPartitioner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -14,7 +17,11 @@ import java.io.IOException
 import java.io.InputStream
 import java.util.UUID
 
-class ImportPipeline(private val context: Context, private val pieceDao: PieceDao) {
+class ImportPipeline(
+    private val context: Context,
+    private val pieceDao: PieceDao,
+    private val sectionDao: SectionDao,
+) {
     private val piecesDir = File(context.filesDir, "pieces")
     private val backingDir = File(context.filesDir, "backing")
 
@@ -43,7 +50,7 @@ class ImportPipeline(private val context: Context, private val pieceDao: PieceDa
             }
         }
         val bpm = score.tempoMap.initialBpm
-        pieceDao.insert(
+        val pieceId = pieceDao.insert(
             PieceEntity(
                 title = score.title,
                 format = pieceFormat,
@@ -53,6 +60,8 @@ class ImportPipeline(private val context: Context, private val pieceDao: PieceDa
                 createdAt = System.currentTimeMillis(),
             ),
         )
+        sectionDao.insertAll(SectionPartitioner.partition(score, pieceId, bpm).map { it.toEntity() })
+        pieceId
     }
 
     /** Replaces the piece's backing track; the offset belongs to the old recording, so it is reset. */

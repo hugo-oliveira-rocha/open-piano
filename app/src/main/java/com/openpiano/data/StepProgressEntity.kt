@@ -2,7 +2,9 @@ package com.openpiano.data
 
 import androidx.room.Entity
 import androidx.room.ForeignKey
+import com.openpiano.domain.learn.StepRecord
 import com.openpiano.domain.model.HandSelection
+import com.openpiano.domain.model.LearnStep
 
 @Entity(
     tableName = "step_progress",
@@ -24,3 +26,9 @@ data class StepProgressEntity(
     val passed: Boolean,
     val updatedAt: Long,
 )
+
+/** The records by section id. */
+fun List<StepProgressEntity>.toRecords(): Map<Long, Map<LearnStep, StepRecord>> =
+    groupBy { it.sectionId }.mapValues { (_, entities) ->
+        entities.associate { LearnStep(it.hands, it.speedPercent) to StepRecord(it.bestAccuracy, it.passed) }
+    }

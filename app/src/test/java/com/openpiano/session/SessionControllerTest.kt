@@ -80,6 +80,7 @@ private class RecordingOutput : SessionOutput {
     val passes = mutableListOf<PerformanceReport>()
     val results = mutableListOf<TakeResult>()
     val positions = mutableListOf<Pair<Int, IntRange?>>()
+    var afterPass = AfterPass.REPEAT
 
     override fun onRunningChanged(running: Boolean) {
         this.running += running
@@ -105,8 +106,9 @@ private class RecordingOutput : SessionOutput {
         progress += counters to press
     }
 
-    override fun onPassCompleted(report: PerformanceReport) {
+    override fun onPassCompleted(report: PerformanceReport): AfterPass {
         passes += report
+        return afterPass
     }
 
     override fun onFinished(result: TakeResult) {
@@ -381,6 +383,37 @@ class SessionControllerPlayTest {
         assertEquals(PlayCounters(), f.output.progress.last().first)
         // Count-in: the new pass starts one measure before the loop.
         assertEquals(2.0 * MEASURE_TICKS, f.clock.tickAt(endNanos), 1e-6)
+    }
+
+    @Test
+    fun whenOutputAnswersFinishAfterAPass_thenTakeEndsWithThatPassAsResultAndClockStops() {
+        f.output.afterPass = AfterPass.FINISH
+        f.controller.setHands(HandSelection.RIGHT)
+        f.controller.setLoop(3..3)
+        f.controller.start(SessionMode.PLAY)
+        f.controller.onNoteOn(60, f.takeStartNanos + LATENCY)
+        val endNanos = f.takeStartNanos + MEASURE_NANOS + LATENCY + MATCH_WINDOW + MS
+
+        f.controller.tick(endNanos)
+
+        assertEquals(1, f.output.passes.size)
+        val result = f.output.results.single() as TakeResult.Play
+        assertEquals(1f, result.report.accuracy, 0f)
+        assertEquals(f.output.passes.single().accuracy, result.report.accuracy, 0f)
+        assertFalse(f.controller.isRunning)
+        assertFalse(f.clock.isRunning)
+        assertEquals(listOf(true, false), f.output.running)
+    }
+
+    @Test
+    fun whenTakeEndsWithoutLoop_thenNoPassIsReported() {
+        f.controller.setHands(HandSelection.RIGHT)
+        f.controller.tapMeasure(3)
+        f.controller.start(SessionMode.PLAY)
+
+        f.controller.tick(f.takeStartNanos + MEASURE_NANOS + LATENCY + MATCH_WINDOW + MS)
+
+        assertTrue(f.output.passes.isEmpty())
     }
 
     @Test

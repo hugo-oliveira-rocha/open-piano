@@ -28,12 +28,16 @@ import kotlin.math.roundToInt
 private const val PRESS_VISIBLE_MS = 1_500L
 private const val NANOS_PER_MILLI = 1_000_000.0
 
-/** The judgement of the latest key press for a moment, the running counters and the result of the previous pass. */
+/**
+ * The judgement of the latest key press for a moment, the running counters and the result of the previous pass.
+ * [neededAccuracy] is the accuracy a pass must reach in Learn mode, null in a free session.
+ */
 @Composable
 fun FeedbackIndicator(
     counters: PlayCounters,
     press: Judgement?,
     lastPass: PerformanceReport?,
+    neededAccuracy: Float?,
     modifier: Modifier = Modifier,
 ) {
     var pressVisible by remember(press) { mutableStateOf(press != null) }
@@ -60,8 +64,13 @@ fun FeedbackIndicator(
             )
         }
         if (lastPass != null) {
+            val accuracy = (lastPass.accuracy * 100).roundToInt()
             Text(
-                text = stringResource(R.string.feedback_last_pass, (lastPass.accuracy * 100).roundToInt()),
+                text = if (neededAccuracy == null) {
+                    stringResource(R.string.feedback_last_pass, accuracy)
+                } else {
+                    stringResource(R.string.feedback_last_pass_need, accuracy, (neededAccuracy * 100).roundToInt())
+                },
                 style = MaterialTheme.typography.labelMedium,
             )
         }
@@ -87,6 +96,7 @@ private fun FeedbackIndicatorPreview() {
             counters = PlayCounters(correct = 12, wrongNote = 1, early = 2, late = 3),
             press = Judgement(Verdict.EARLY, intArrayOf(0), -132_000_000),
             lastPass = null,
+            neededAccuracy = null,
         )
     }
 }

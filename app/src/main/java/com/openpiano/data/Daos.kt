@@ -42,6 +42,9 @@ interface SectionDao {
 
     @Query("SELECT * FROM sections WHERE pieceId = :pieceId ORDER BY orderIndex")
     suspend fun getSections(pieceId: Long): List<SectionEntity>
+
+    @Query("UPDATE sections SET targetBpm = :targetBpm WHERE id = :id")
+    suspend fun updateTargetBpm(id: Long, targetBpm: Double)
 }
 
 @Dao

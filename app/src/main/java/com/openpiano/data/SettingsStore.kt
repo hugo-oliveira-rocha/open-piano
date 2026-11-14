@@ -32,6 +32,8 @@ data class Settings(
     val scoreViewMode: ScoreViewMode = ScoreViewMode.VERTICAL,
     val lastInputPortKey: String? = null,
     val lastOutputPortKey: String? = null,
+    /** In Learn mode, a passed step is followed by the next one without stopping. */
+    val autoAdvance: Boolean = true,
 )
 
 class SettingsStore(context: Context) {
@@ -48,6 +50,7 @@ class SettingsStore(context: Context) {
                 ?: ScoreViewMode.VERTICAL,
             lastInputPortKey = prefs[LAST_INPUT_PORT],
             lastOutputPortKey = prefs[LAST_OUTPUT_PORT],
+            autoAdvance = prefs[AUTO_ADVANCE] ?: true,
         )
     }
 
@@ -69,6 +72,10 @@ class SettingsStore(context: Context) {
 
     suspend fun setScoreViewMode(mode: ScoreViewMode) {
         dataStore.edit { it[SCORE_VIEW_MODE] = mode.name }
+    }
+
+    suspend fun setAutoAdvance(enabled: Boolean) {
+        dataStore.edit { it[AUTO_ADVANCE] = enabled }
     }
 
     suspend fun setLastInputPortKey(key: String?) {
@@ -96,6 +103,7 @@ class SettingsStore(context: Context) {
         val LATENCY_TRIM_MS = intPreferencesKey("latency_trim_ms")
         val LOCAL_ECHO = booleanPreferencesKey("local_echo")
         val SCORE_VIEW_MODE = stringPreferencesKey("score_view_mode")
+        val AUTO_ADVANCE = booleanPreferencesKey("auto_advance")
         val LAST_INPUT_PORT = stringPreferencesKey("last_input_port_key")
         val LAST_OUTPUT_PORT = stringPreferencesKey("last_output_port_key")
     }
