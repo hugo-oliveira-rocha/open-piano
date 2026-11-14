@@ -1,0 +1,576 @@
+package com.openpiano.session
+
+import com.openpiano.domain.eval.Judgement
+import com.openpiano.domain.eval.PerformanceReport
+import com.openpiano.domain.eval.Verdict
+import com.openpiano.domain.model.Hand
+import com.openpiano.domain.model.HandSelection
+import com.openpiano.domain.model.KeySignature
+import com.openpiano.domain.model.Measure
+import com.openpiano.domain.model.NoteEvent
+import com.openpiano.domain.model.Score
+import com.openpiano.domain.model.Spelling
+import com.openpiano.domain.model.TempoChange
+import com.openpiano.domain.model.TempoMap
+import com.openpiano.domain.model.TimeSignature
+import com.openpiano.notation.render.NoteColor
+import com.openpiano.transport.PlaybackScheduler
+import com.openpiano.transport.PlaybackSink
+import com.openpiano.transport.TransportClock
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.math.abs
+
+private const val MS = 1_000_000L
+private const val START = 10_000_000_000L
+private const val MEASURE_TICKS = 1920
+private const val MEASURE_NANOS = 2_000_000_000L
+private const val LATENCY = 150 * MS
+private const val MATCH_WINDOW = 350 * MS
+
+/** Tick to nanosecond conversions are floating point, so offsets are only exact to within a microsecond. */
+private const val TOLERANCE = 1_000L
+
+private class Spec(val pitch: Int, val start: Int, val hand: Hand, val tieStart: Boolean = false, val tieStop: Boolean = false)
+
+/**
+ * Four 4/4 measures at 120 bpm (2 s each). Note ids in (tick, pitch) order:
+ * 0 C3(L)@0, 1 C4(R)@0, 2 E4(R)@960, 3 G2(L)@1920, 4 G4(R)@1920, 5 C5(R)@3840, 6 C4(R)@5760.
+ */
+private fun testScore() = scoreOf(
+    Spec(48, 0, Hand.LEFT), Spec(60, 0, Hand.RIGHT), Spec(64, 960, Hand.RIGHT),
+    Spec(43, 1920, Hand.LEFT), Spec(67, 1920, Hand.RIGHT), Spec(72, 3840, Hand.RIGHT), Spec(60, 5760, Hand.RIGHT),
+)
+
+private fun scoreOf(vararg specs: Spec): Score {
+    val key = KeySignature(0)
+    val notes = specs.sortedWith(compareBy({ it.start }, { it.pitch })).mapIndexed { id, spec ->
+        NoteEvent(id, spec.pitch, Spelling.fromMidi(spec.pitch, key), spec.start, 480, spec.hand, voice = 1, spec.tieStart, spec.tieStop)
+    }
+    val measures = List(4) { index ->
+        val start = index * MEASURE_TICKS
+        Measure(index, start, MEASURE_TICKS, TimeSignature(4, 4), key, notes.filter { it.startTick / MEASURE_TICKS == index })
+    }
+    return Score("Test", measures, TempoMap(listOf(TempoChange(0, 120.0))))
+}
+
+private class RecordingSink : PlaybackSink {
+    var allNotesOffCount = 0
+
+    override fun noteOn(pitch: Int, velocity: Int, hand: Hand, atNanos: Long) = Unit
+
+    override fun noteOff(pitch: Int, hand: Hand, atNanos: Long) = Unit
+
+    override fun click(accent: Boolean, atNanos: Long) = Unit
+
+    override fun allNotesOff() {
+        allNotesOffCount++
+    }
+}
+
+private class RecordingOutput : SessionOutput {
+    val running = mutableListOf<Boolean>()
+    val cursors = mutableListOf<Int>()
+    val colors = mutableListOf<Pair<List<Int>, NoteColor>>()
+    var clears = 0
+    val progress = mutableListOf<Pair<PlayCounters, Judgement?>>()
+    val passes = mutableListOf<PerformanceReport>()
+    val results = mutableListOf<TakeResult>()
+    val positions = mutableListOf<Pair<Int, IntRange?>>()
+
+    override fun onRunningChanged(running: Boolean) {
+        this.running += running
+    }
+
+    override fun onPositionChanged(startMeasure: Int, loopMeasures: IntRange?) {
+        positions += startMeasure to loopMeasures
+    }
+
+    override fun onCursor(tick: Int) {
+        cursors += tick
+    }
+
+    override fun colorNotes(noteIds: IntArray, color: NoteColor) {
+        colors += noteIds.toList() to color
+    }
+
+    override fun clearColors() {
+        clears++
+    }
+
+    override fun onPlayProgress(counters: PlayCounters, press: Judgement?) {
+        progress += counters to press
+    }
+
+    override fun onPassCompleted(report: PerformanceReport) {
+        passes += report
+    }
+
+    override fun onFinished(result: TakeResult) {
+        results += result
+    }
+}
+
+private class Fixture(latencyNanos: Long = LATENCY, val score: Score = testScore()) {
+    val clock = TransportClock(score.tempoMap)
+    val sink = RecordingSink()
+    val scheduler = PlaybackScheduler(score, clock, sink)
+    val output = RecordingOutput()
+    var nowNanos = START
+    val controller = SessionController(score, clock, scheduler, { latencyNanos }, { nowNanos }, output)
+
+    /** Wall time of the first tick of a take started at [START] (after the one-measure count-in). */
+    val takeStartNanos = START + MEASURE_NANOS
+
+    val lastColors get() = output.colors.last()
+    val lastPress get() = output.progress.last().second
+}
+
+class SessionControllerPracticeTest {
+    private val f = Fixture()
+
+    @Test
+    fun whenKeyMatchesChord_thenItsNotesAreGreenAndTheCursorStays() {
+        f.controller.start(SessionMode.PRACTICE)
+
+        f.controller.onNoteOn(60, 0)
+
+        assertEquals(listOf(1) to NoteColor.CORRECT, f.lastColors)
+        assertEquals(listOf(0), f.output.cursors)
+    }
+
+    @Test
+    fun whenChordIsCompleted_thenCursorMovesToTheNextChord() {
+        f.controller.start(SessionMode.PRACTICE)
+
+        f.controller.onNoteOn(60, 0)
+        f.controller.onNoteOn(48, 0)
+
+        assertEquals(listOf(0, 960), f.output.cursors)
+    }
+
+    @Test
+    fun whenWrongKeyIsPressed_thenPendingNotesAreRed() {
+        f.controller.start(SessionMode.PRACTICE)
+
+        f.controller.onNoteOn(61, 0)
+
+        assertEquals(listOf(0, 1) to NoteColor.WRONG, f.lastColors)
+    }
+
+    @Test
+    fun whenSatisfiedKeyIsReleased_thenItsNotesRevertToDefault() {
+        f.controller.start(SessionMode.PRACTICE)
+        f.controller.onNoteOn(60, 0)
+
+        f.controller.onNoteOff(60)
+
+        assertEquals(listOf(1) to NoteColor.DEFAULT, f.lastColors)
+    }
+
+    @Test
+    fun whenOnlyOneHandIsActive_thenOnlyItsNotesAreExpected() {
+        f.controller.setHands(HandSelection.LEFT)
+        f.controller.start(SessionMode.PRACTICE)
+
+        f.controller.onNoteOn(48, 0)
+
+        assertEquals(listOf(0, 1920), f.output.cursors)
+    }
+
+    @Test
+    fun whenRangeEndsWithoutLoop_thenTakeFinishesWithReport() {
+        f.controller.setHands(HandSelection.RIGHT)
+        f.controller.tapMeasure(3)
+        f.controller.start(SessionMode.PRACTICE)
+
+        f.controller.onNoteOn(60, 0)
+
+        val result = f.output.results.single() as TakeResult.Practice
+        assertEquals(1, result.report.completedChords)
+        assertEquals(1, result.report.cleanChords)
+        assertFalse(f.controller.isRunning)
+        assertEquals(listOf(true, false), f.output.running)
+    }
+
+    @Test
+    fun whenRangeEndsWithLoop_thenItRestartsWithClearedColours() {
+        f.controller.setHands(HandSelection.RIGHT)
+        f.controller.setLoop(3..3)
+        f.controller.start(SessionMode.PRACTICE)
+
+        f.controller.onNoteOn(60, 0)
+
+        assertTrue(f.output.results.isEmpty())
+        assertTrue(f.controller.isRunning)
+        assertEquals(2, f.output.clears)
+        assertEquals(5760, f.output.cursors.last())
+    }
+
+    @Test
+    fun whenRangeHasNoChords_thenTakeFinishesImmediatelyEvenWithLoop() {
+        f.controller.setHands(HandSelection.LEFT)
+        f.controller.setLoop(3..3)
+        f.controller.start(SessionMode.PRACTICE)
+
+        assertEquals(1, f.output.results.size)
+        assertFalse(f.controller.isRunning)
+    }
+}
+
+class SessionControllerPlayTest {
+    private val f = Fixture()
+
+    @Test
+    fun whenTakeStarts_thenClockSeeksOneMeasureBeforeAndNotesStartAtTheTake() {
+        f.controller.tapMeasure(1)
+
+        f.controller.start(SessionMode.PLAY)
+
+        assertTrue(f.clock.isRunning)
+        assertEquals(0.0, f.clock.tickAt(START), 1e-6)
+        assertEquals(MEASURE_TICKS, f.scheduler.notesFromTick)
+        assertEquals(1.0, f.clock.tempoScale, 0.0)
+    }
+
+    @Test
+    fun whenTempoScaleIsSet_thenTheClockRunsAtIt() {
+        f.controller.tempoScale = 0.5
+
+        f.controller.start(SessionMode.PLAY)
+
+        assertEquals(0.5, f.clock.tempoScale, 0.0)
+    }
+
+    @Test
+    fun whenPressMatchesNoteAtItsHeardTime_thenItIsCorrect() {
+        f.controller.tapMeasure(1)
+        f.controller.start(SessionMode.PLAY)
+
+        f.controller.onNoteOn(67, f.takeStartNanos + LATENCY)
+
+        assertEquals(Verdict.CORRECT, f.lastPress?.verdict)
+        assertEquals(listOf(4) to NoteColor.CORRECT, f.lastColors)
+        assertEquals(PlayCounters(correct = 1), f.output.progress.last().first)
+    }
+
+    @Test
+    fun whenLatencyIsNotCompensated_thenTheSamePressIsLate() {
+        val uncompensated = Fixture(latencyNanos = 0)
+        uncompensated.controller.tapMeasure(1)
+        uncompensated.controller.start(SessionMode.PLAY)
+
+        uncompensated.controller.onNoteOn(67, uncompensated.takeStartNanos + LATENCY)
+
+        assertEquals(Verdict.LATE, uncompensated.lastPress?.verdict)
+    }
+
+    @Test
+    fun whenPressIsBeforeTheNote_thenItIsEarlyWithNegativeOffset() {
+        f.controller.tapMeasure(1)
+        f.controller.start(SessionMode.PLAY)
+
+        f.controller.onNoteOn(67, f.takeStartNanos + LATENCY - 200 * MS)
+
+        assertEquals(Verdict.EARLY, f.lastPress?.verdict)
+        assertTrue(abs(f.lastPress!!.offsetNanos + 200 * MS) < TOLERANCE)
+        assertEquals(listOf(4) to NoteColor.WRONG, f.lastColors)
+    }
+
+    @Test
+    fun whenPressIsAfterTheNote_thenItIsLate() {
+        f.controller.tapMeasure(1)
+        f.controller.start(SessionMode.PLAY)
+
+        f.controller.onNoteOn(67, f.takeStartNanos + LATENCY + 200 * MS)
+
+        assertEquals(Verdict.LATE, f.lastPress?.verdict)
+        assertTrue(abs(f.lastPress!!.offsetNanos - 200 * MS) < TOLERANCE)
+        assertEquals(PlayCounters(late = 1), f.output.progress.last().first)
+    }
+
+    @Test
+    fun whenWrongPitchIsPressedWhileNoteIsDue_thenItIsAWrongNoteOnThatNote() {
+        f.controller.tapMeasure(1)
+        f.controller.start(SessionMode.PLAY)
+
+        f.controller.onNoteOn(61, f.takeStartNanos + LATENCY)
+
+        assertEquals(Verdict.WRONG_NOTE, f.lastPress?.verdict)
+        assertEquals(listOf(4) to NoteColor.WRONG, f.lastColors)
+        assertEquals(PlayCounters(wrongNote = 1), f.output.progress.last().first)
+    }
+
+    @Test
+    fun whenExtraNoteIsPlayedBeforeAnyNoteIsDue_thenItIsCountedWithoutColouring() {
+        f.controller.start(SessionMode.PLAY)
+
+        f.controller.onNoteOn(61, START)
+
+        assertEquals(PlayCounters(wrongNote = 1), f.output.progress.last().first)
+        assertTrue(f.output.colors.isEmpty())
+    }
+
+    @Test
+    fun whenNoteIsMissed_thenTickTurnsItLateAndRed() {
+        f.controller.tapMeasure(1)
+        f.controller.start(SessionMode.PLAY)
+
+        f.controller.tick(f.takeStartNanos + LATENCY + MATCH_WINDOW - MS)
+        assertTrue(f.output.colors.isEmpty())
+        f.controller.tick(f.takeStartNanos + LATENCY + MATCH_WINDOW + MS)
+
+        assertEquals(listOf(listOf(3) to NoteColor.WRONG, listOf(4) to NoteColor.WRONG), f.output.colors)
+        assertEquals(PlayCounters(late = 2), f.output.progress.last().first)
+        assertNull(f.lastPress)
+    }
+
+    @Test
+    fun whenTakeEndsWithoutLoop_thenItFinishesWithReportAndStops() {
+        f.controller.setHands(HandSelection.RIGHT)
+        f.controller.tapMeasure(3)
+        f.controller.start(SessionMode.PLAY)
+        f.controller.onNoteOn(60, f.takeStartNanos + LATENCY)
+        val endNanos = f.takeStartNanos + MEASURE_NANOS + LATENCY
+
+        f.controller.tick(endNanos + MATCH_WINDOW - MS)
+        assertTrue(f.output.results.isEmpty())
+        f.controller.tick(endNanos + MATCH_WINDOW + MS)
+
+        val result = f.output.results.single() as TakeResult.Play
+        assertEquals(1, result.report.correct)
+        assertEquals(1f, result.report.accuracy, 0f)
+        assertTrue(result.errors.isEmpty())
+        assertFalse(f.controller.isRunning)
+        assertFalse(f.clock.isRunning)
+    }
+
+    @Test
+    fun whenTakeEndsWithErrors_thenResultListsThemByMeasureNumber() {
+        f.controller.setHands(HandSelection.RIGHT)
+        f.controller.tapMeasure(2)
+        f.controller.start(SessionMode.PLAY)
+        f.controller.tick(f.takeStartNanos + 2 * MEASURE_NANOS + LATENCY + MATCH_WINDOW + MS)
+
+        val result = f.output.results.single() as TakeResult.Play
+
+        assertEquals(listOf(3, 4), result.errors.map { it.measureNumber })
+        assertEquals(listOf(5, 6), result.errors.map { it.errors.single().note.id })
+        assertTrue(result.errors.all { it.errors.single().verdict == Verdict.LATE })
+    }
+
+    @Test
+    fun whenTakeEndsWithLoop_thenNextPassStartsWithNewCountInAndFreshCounters() {
+        f.controller.setHands(HandSelection.RIGHT)
+        f.controller.setLoop(3..3)
+        f.controller.start(SessionMode.PLAY)
+        f.controller.onNoteOn(61, f.takeStartNanos + LATENCY)
+        val endNanos = f.takeStartNanos + MEASURE_NANOS + LATENCY + MATCH_WINDOW + MS
+        f.nowNanos = endNanos
+
+        f.controller.tick(endNanos)
+
+        assertEquals(1, f.output.passes.size)
+        assertTrue(f.output.results.isEmpty())
+        assertTrue(f.controller.isRunning)
+        assertTrue(f.clock.isRunning)
+        assertEquals(2, f.output.clears)
+        assertEquals(PlayCounters(), f.output.progress.last().first)
+        // Count-in: the new pass starts one measure before the loop.
+        assertEquals(2.0 * MEASURE_TICKS, f.clock.tickAt(endNanos), 1e-6)
+    }
+
+    @Test
+    fun whenTakeIsStopped_thenClockPausesSchedulerResetsAndNoResultIsReported() {
+        f.controller.start(SessionMode.PLAY)
+        f.controller.onNoteOn(60, f.takeStartNanos + LATENCY)
+
+        f.controller.stop()
+
+        assertFalse(f.clock.isRunning)
+        assertTrue(f.sink.allNotesOffCount >= 2)
+        assertTrue(f.output.results.isEmpty())
+        assertEquals(listOf(true, false), f.output.running)
+        assertEquals(listOf(1) to NoteColor.CORRECT, f.lastColors)
+        assertEquals(1, f.output.clears)
+    }
+
+    @Test
+    fun whenTakeStarts_thenSchedulerStopsAtTheRangeEnd() {
+        f.controller.tapMeasure(1)
+        f.controller.start(SessionMode.PLAY)
+        assertEquals(4 * MEASURE_TICKS, f.scheduler.endTick)
+        f.controller.stop()
+
+        f.controller.setLoop(1..2)
+        f.controller.start(SessionMode.PLAY)
+
+        assertEquals(3 * MEASURE_TICKS, f.scheduler.endTick)
+    }
+
+    @Test
+    fun whenMissedNoteIsTiedAcrossABarline_thenItIsOneErrorInItsFirstMeasure() {
+        val tied = Fixture(score = scoreOf(Spec(60, 1440, Hand.RIGHT, tieStart = true), Spec(60, 1920, Hand.RIGHT, tieStop = true)))
+        tied.controller.start(SessionMode.PLAY)
+
+        tied.controller.tick(START + 6 * MEASURE_NANOS)
+
+        val result = tied.output.results.single() as TakeResult.Play
+        val measure = result.errors.single()
+        assertEquals(1, measure.measureNumber)
+        assertEquals(0, measure.errors.single().note.id)
+    }
+
+    @Test
+    fun whenAccompanyIsOn_thenOnlyTheInactiveHandIsPlayedByTheApp() {
+        f.controller.setHands(HandSelection.RIGHT)
+        f.controller.setAccompany(true)
+        f.controller.start(SessionMode.PLAY)
+
+        assertFalse(f.scheduler.playRightHand)
+        assertTrue(f.scheduler.playLeftHand)
+    }
+
+    @Test
+    fun whenAccompanyIsOff_thenTheAppPlaysNothing() {
+        f.controller.setHands(HandSelection.RIGHT)
+        f.controller.start(SessionMode.PLAY)
+
+        assertFalse(f.scheduler.playRightHand)
+        assertFalse(f.scheduler.playLeftHand)
+    }
+
+    @Test
+    fun whenBothHandsAreActive_thenAccompanyPlaysNothing() {
+        f.controller.setAccompany(true)
+        f.controller.start(SessionMode.PLAY)
+
+        assertFalse(f.scheduler.playRightHand)
+        assertFalse(f.scheduler.playLeftHand)
+    }
+
+    @Test
+    fun whenPlayTakeRuns_thenCursorFollowsWhatIsHeardAndNeverPrecedesTheTake() {
+        f.controller.tapMeasure(1)
+        assertNull(f.controller.playCursorTick(START))
+        f.controller.start(SessionMode.PLAY)
+
+        assertEquals(MEASURE_TICKS.toDouble(), f.controller.playCursorTick(START)!!, 1e-6)
+        assertEquals(MEASURE_TICKS + 960.0, f.controller.playCursorTick(f.takeStartNanos + LATENCY + MEASURE_NANOS / 2)!!, 1e-6)
+    }
+}
+
+class SessionControllerPositionTest {
+    private val f = Fixture()
+
+    @Test
+    fun whenNextMeasure_thenStartMovesOneAndClampsAtTheEnd() {
+        f.controller.nextMeasure()
+        assertEquals(1, f.controller.startMeasure)
+
+        repeat(5) { f.controller.nextMeasure() }
+
+        assertEquals(3, f.controller.startMeasure)
+        assertEquals(MEASURE_TICKS * 3, f.output.cursors.last())
+    }
+
+    @Test
+    fun whenBackToStart_thenStartIsTheFirstMeasure() {
+        f.controller.tapMeasure(2)
+
+        f.controller.backToStart()
+
+        assertEquals(0, f.controller.startMeasure)
+    }
+
+    @Test
+    fun whenBackToStartWithLoop_thenStartIsTheLoopStart() {
+        f.controller.setLoop(1..2)
+        f.controller.tapMeasure(2)
+
+        f.controller.backToStart()
+
+        assertEquals(1, f.controller.startMeasure)
+    }
+
+    @Test
+    fun whenMeasureIsTapped_thenItBecomesTheStart() {
+        f.controller.tapMeasure(2)
+
+        assertEquals(2, f.controller.startMeasure)
+        assertEquals(2 to null, f.output.positions.last())
+    }
+
+    @Test
+    fun whenMeasureOutsideLoopIsTapped_thenItIsIgnored() {
+        f.controller.setLoop(1..2)
+
+        f.controller.tapMeasure(3)
+
+        assertEquals(1, f.controller.startMeasure)
+    }
+
+    @Test
+    fun whenNextMeasureWithLoop_thenStartStopsAtTheLoopEnd() {
+        f.controller.setLoop(1..2)
+
+        repeat(3) { f.controller.nextMeasure() }
+
+        assertEquals(2, f.controller.startMeasure)
+    }
+
+    @Test
+    fun whenLoopIsToggledOn_thenItCoversFourMeasuresFromTheStart() {
+        f.controller.toggleLoop()
+
+        assertEquals(0..3, f.controller.loopMeasures)
+    }
+
+    @Test
+    fun whenLoopIsToggledOnNearTheEnd_thenItIsClampedToThePiece() {
+        f.controller.tapMeasure(2)
+
+        f.controller.toggleLoop()
+
+        assertEquals(2..3, f.controller.loopMeasures)
+    }
+
+    @Test
+    fun whenLoopIsToggledTwice_thenItIsOff() {
+        f.controller.toggleLoop()
+        f.controller.toggleLoop()
+
+        assertNull(f.controller.loopMeasures)
+    }
+
+    @Test
+    fun whenLoopMovesPastTheStart_thenStartFollowsIntoTheLoop() {
+        f.controller.setLoop(2..3)
+
+        assertEquals(2, f.controller.startMeasure)
+    }
+
+    @Test
+    fun whenTakeRuns_thenLoopChangeStopsItAndStartPositionIsLocked() {
+        f.controller.start(SessionMode.PLAY)
+        f.controller.nextMeasure()
+        assertEquals(0, f.controller.startMeasure)
+
+        f.controller.toggleLoop()
+
+        assertFalse(f.controller.isRunning)
+        assertFalse(f.clock.isRunning)
+    }
+
+    @Test
+    fun whenHandsChangeDuringTake_thenTakeStops() {
+        f.controller.start(SessionMode.PRACTICE)
+
+        f.controller.setHands(HandSelection.RIGHT)
+
+        assertFalse(f.controller.isRunning)
+    }
+}

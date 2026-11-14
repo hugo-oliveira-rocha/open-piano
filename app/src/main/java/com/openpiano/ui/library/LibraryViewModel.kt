@@ -5,12 +5,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.openpiano.data.PieceDao
 import com.openpiano.data.PieceEntity
-import com.openpiano.data.SettingsStore
 import com.openpiano.importer.ImportException
 import com.openpiano.importer.ImportFormat
 import com.openpiano.importer.ImportPipeline
 import com.openpiano.midi.MidiConnectionManager
 import com.openpiano.midi.MidiPortRef
+import com.openpiano.ui.devices.DeviceConnector
+import com.openpiano.ui.devices.DeviceDialogState
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,9 +35,6 @@ sealed interface LibraryUiState {
     ) : LibraryUiState
 }
 
-/** An open device confirmation dialog, with the ports remembered from the last connection. */
-data class DeviceDialogState(val rememberedInputKey: String?, val rememberedOutputKey: String?)
-
 sealed interface LibraryMessage {
     data class Imported(val title: String) : LibraryMessage
     data class BackingTrackAttached(val title: String) : LibraryMessage
@@ -51,7 +49,7 @@ class LibraryViewModel(
     private val pieceDao: PieceDao,
     private val importPipeline: ImportPipeline,
     private val midiConnectionManager: MidiConnectionManager,
-    private val settingsStore: SettingsStore,
+    private val deviceConnector: DeviceConnector,
 ) : ViewModel() {
     private val isImporting = MutableStateFlow(false)
     private val pendingBackingTrack = MutableStateFlow<Uri?>(null)
@@ -121,8 +119,7 @@ class LibraryViewModel(
 
     fun onDevicesClicked() {
         viewModelScope.launch {
-            val settings = settingsStore.settings.first()
-            deviceDialog.value = DeviceDialogState(settings.lastInputPortKey, settings.lastOutputPortKey)
+            deviceDialog.value = deviceConnector.dialogState()
         }
     }
 
@@ -133,9 +130,7 @@ class LibraryViewModel(
     fun onDevicesConfirmed(input: MidiPortRef, output: MidiPortRef?) {
         deviceDialog.value = null
         viewModelScope.launch {
-            if (midiConnectionManager.connect(input, output)) {
-                settingsStore.setLastInputPortKey(input.key)
-                settingsStore.setLastOutputPortKey(output?.key)
+            if (deviceConnector.connect(input, output)) {
                 messageChannel.send(LibraryMessage.Connected(input.deviceName))
             } else {
                 messageChannel.send(LibraryMessage.ConnectionFailed)

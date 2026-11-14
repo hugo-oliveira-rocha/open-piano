@@ -66,7 +66,7 @@ import com.openpiano.ui.theme.OpenPianoTheme
 private val IMPORT_MIME_TYPES = arrayOf("*/*")
 
 @Composable
-fun LibraryScreen(viewModel: LibraryViewModel, modifier: Modifier = Modifier) {
+fun LibraryScreen(viewModel: LibraryViewModel, onPieceClick: (PieceEntity) -> Unit, modifier: Modifier = Modifier) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val ports by viewModel.ports.collectAsStateWithLifecycle()
     val connection by viewModel.connection.collectAsStateWithLifecycle()
@@ -84,6 +84,7 @@ fun LibraryScreen(viewModel: LibraryViewModel, modifier: Modifier = Modifier) {
         connection = connection,
         snackbarHostState = snackbarHostState,
         onImportClick = { picker.launch(IMPORT_MIME_TYPES) },
+        onPieceClick = onPieceClick,
         onDevicesClick = viewModel::onDevicesClicked,
         onDevicesConfirmed = viewModel::onDevicesConfirmed,
         onDevicesDismissed = viewModel::onDevicesDismissed,
@@ -114,6 +115,7 @@ private fun LibraryContent(
     connection: MidiConnection?,
     snackbarHostState: SnackbarHostState,
     onImportClick: () -> Unit,
+    onPieceClick: (PieceEntity) -> Unit,
     onDevicesClick: () -> Unit,
     onDevicesConfirmed: (input: MidiPortRef, output: MidiPortRef?) -> Unit,
     onDevicesDismissed: () -> Unit,
@@ -168,7 +170,7 @@ private fun LibraryContent(
                     if (uiState.pieces.isEmpty()) {
                         EmptyLibrary()
                     } else {
-                        PieceList(uiState.pieces, onDeleteRequested)
+                        PieceList(uiState.pieces, onPieceClick, onDeleteRequested)
                     }
                 }
                 if (uiState.isChoosingBackingTrackTarget) {
@@ -201,20 +203,20 @@ private fun EmptyLibrary(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun PieceList(pieces: List<PieceEntity>, onDeleteRequested: (PieceEntity) -> Unit) {
+private fun PieceList(pieces: List<PieceEntity>, onPieceClick: (PieceEntity) -> Unit, onDeleteRequested: (PieceEntity) -> Unit) {
     // The bottom padding keeps the last item reachable above the floating action button.
     LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
         items(pieces, key = { it.id }) { piece ->
-            PieceItem(piece, onDeleteClick = { onDeleteRequested(piece) })
+            PieceItem(piece, onClick = { onPieceClick(piece) }, onDeleteClick = { onDeleteRequested(piece) })
         }
     }
 }
 
 @Composable
-private fun PieceItem(piece: PieceEntity, onDeleteClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun PieceItem(piece: PieceEntity, onClick: () -> Unit, onDeleteClick: () -> Unit, modifier: Modifier = Modifier) {
     var menuExpanded by remember { mutableStateOf(false) }
     ListItem(
-        modifier = modifier,
+        modifier = modifier.clickable(onClick = onClick),
         headlineContent = { Text(piece.title) },
         supportingContent = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -307,6 +309,7 @@ private fun LibraryContentPreview() {
             connection = null,
             snackbarHostState = remember { SnackbarHostState() },
             onImportClick = {},
+            onPieceClick = {},
             onDevicesClick = {},
             onDevicesConfirmed = { _, _ -> },
             onDevicesDismissed = {},
@@ -329,6 +332,7 @@ private fun EmptyLibraryPreview() {
             connection = null,
             snackbarHostState = remember { SnackbarHostState() },
             onImportClick = {},
+            onPieceClick = {},
             onDevicesClick = {},
             onDevicesConfirmed = { _, _ -> },
             onDevicesDismissed = {},

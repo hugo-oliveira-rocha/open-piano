@@ -82,6 +82,9 @@ private fun MutableList<Long>.addClicks(measures: List<Measure>) {
  * [notesFromTick] to the section's start tick: the previous measure's clicks act as the count-in
  * and its notes are not played. A tied chain starting before [notesFromTick] stays silent.
  *
+ * [endTick] is the opposite bound: clicks and note-ons at or after it are not played, and every note still sounding
+ * when the clock reaches it is released exactly then, once.
+ *
  * The scheduler's position is only valid for the clock state it was pumped against: call
  * [reset] after seek, pause, loop change or tempo-scale change (not after start).
  *
@@ -102,6 +105,11 @@ class PlaybackScheduler(score: Score, private val clock: TransportClock, private
     @Volatile
     var notesFromTick = Int.MIN_VALUE
 
+    /** Clicks and note-ons at or after this score tick are not played; see the class KDoc. */
+    @Volatile
+    var endTick = Int.MAX_VALUE
+
+    private val tempoMap = score.tempoMap
     private val events = buildTimeline(score)
     private val eventNanos = LongArray(events.size) { score.tempoMap.tickToNanos(tickOf(events[it]).toDouble()) }
 
@@ -109,6 +117,9 @@ class PlaybackScheduler(score: Score, private val clock: TransportClock, private
     private val sounding = BooleanArray(Hand.entries.size * 128)
 
     private var primed = false
+
+    /** Whether the notes sounding at [endTick] were already released in this run. */
+    private var endReleased = false
 
     /** First map position not yet scheduled. */
     private var cursor = 0L
@@ -145,12 +156,26 @@ class PlaybackScheduler(score: Score, private val clock: TransportClock, private
     @Synchronized
     fun reset() {
         primed = false
+        endReleased = false
         sounding.fill(false)
         sink.allNotesOff()
     }
 
     /** Sends the events whose time lies in [fromNanos, toNanos), moved by [shift] onto the unwrapped axis. */
     private fun schedule(state: ClockState, fromNanos: Long, toNanos: Long, shift: Long) {
+        val end = endTick
+        val endNanos = if (end == Int.MAX_VALUE) Long.MAX_VALUE else tempoMap.tickToNanos(end.toDouble())
+        if (!endReleased && endNanos in fromNanos until toNanos) {
+            dispatchRange(state, fromNanos, endNanos, shift)
+            releaseAll(state.wallNanosAt(endNanos + shift))
+            endReleased = true
+            dispatchRange(state, endNanos, toNanos, shift)
+        } else {
+            dispatchRange(state, fromNanos, toNanos, shift)
+        }
+    }
+
+    private fun dispatchRange(state: ClockState, fromNanos: Long, toNanos: Long, shift: Long) {
         var i = firstEventAtOrAfter(fromNanos)
         while (i < events.size && eventNanos[i] < toNanos) {
             dispatch(events[i], state.wallNanosAt(eventNanos[i] + shift))
@@ -172,7 +197,7 @@ class PlaybackScheduler(score: Score, private val clock: TransportClock, private
         val hand = handOf(event)
         val index = hand * 128 + dataOf(event)
         when (kindOf(event)) {
-            ON -> if (isEnabled(hand) && tickOf(event) >= notesFromTick) {
+            ON -> if (isEnabled(hand) && tickOf(event) in notesFromTick until endTick) {
                 sounding[index] = true
                 sink.noteOn(dataOf(event), AUTO_PLAY_VELOCITY, Hand.entries[hand], atNanos)
             }
@@ -181,7 +206,7 @@ class PlaybackScheduler(score: Score, private val clock: TransportClock, private
                 sounding[index] = false
                 sink.noteOff(dataOf(event), Hand.entries[hand], atNanos)
             }
-            CLICK -> if (metronomeEnabled) sink.click(dataOf(event) == 1, atNanos)
+            CLICK -> if (metronomeEnabled && tickOf(event) < endTick) sink.click(dataOf(event) == 1, atNanos)
         }
     }
 

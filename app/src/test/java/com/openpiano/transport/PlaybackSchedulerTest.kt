@@ -98,6 +98,35 @@ class PlaybackSchedulerTest {
     }
 
     @Test
+    fun endTick_defaultChangesNothing() {
+        val rig = rig(twoHands)
+        assertEquals(Int.MAX_VALUE, rig.scheduler.endTick)
+        rig.clock.start(0)
+        rig.pumpUntil(3 * SECOND)
+        assertEquals(listOf("on60R@0", "off60R@${SECOND / 2}"), sink.calls)
+    }
+
+    @Test
+    fun endTick_blocksClicksAndNoteOnsAtOrAfterIt() {
+        val score = scoreOf(measure(0, 0, notes = listOf(note(0, 60, 0, 480), note(1, 62, 960, 480))), measure(1, 1920))
+        val rig = rig(score, metronome = true)
+        rig.scheduler.endTick = 960
+        rig.clock.start(0)
+        rig.pumpUntil(3 * SECOND)
+        assertEquals(listOf("click+@0", "on60R@0", "off60R@${SECOND / 2}", "click-@${SECOND / 2}"), sink.calls)
+    }
+
+    @Test
+    fun endTick_releasesNoteSoundingAtItExactlyOnce() {
+        val score = scoreOf(measure(0, 0, notes = listOf(note(0, 60, 0, 1920))))
+        val rig = rig(score)
+        rig.scheduler.endTick = 960
+        rig.clock.start(0)
+        rig.pumpUntil(3 * SECOND)
+        assertEquals(listOf("on60R@0", "off60R@$SECOND"), sink.calls)
+    }
+
+    @Test
     fun tempoScale_stretchesNoteTimes() {
         val rig = rig(twoHands)
         rig.clock.setTempoScale(0.5, 0)

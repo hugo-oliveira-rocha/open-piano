@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.openpiano.notation.view.ScoreViewMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -26,6 +27,9 @@ data class Settings(
     val piano: ChannelSettings = ChannelSettings(),
     val backing: ChannelSettings = ChannelSettings(),
     val latencyTrimMs: Int = 0,
+    /** Plays the keys the user presses through the phone's own synth. */
+    val localEcho: Boolean = false,
+    val scoreViewMode: ScoreViewMode = ScoreViewMode.VERTICAL,
     val lastInputPortKey: String? = null,
     val lastOutputPortKey: String? = null,
 )
@@ -39,6 +43,9 @@ class SettingsStore(context: Context) {
             piano = prefs.channel(MixerChannel.PIANO),
             backing = prefs.channel(MixerChannel.BACKING),
             latencyTrimMs = prefs[LATENCY_TRIM_MS] ?: 0,
+            localEcho = prefs[LOCAL_ECHO] ?: false,
+            scoreViewMode = prefs[SCORE_VIEW_MODE]?.let { name -> ScoreViewMode.entries.firstOrNull { it.name == name } }
+                ?: ScoreViewMode.VERTICAL,
             lastInputPortKey = prefs[LAST_INPUT_PORT],
             lastOutputPortKey = prefs[LAST_OUTPUT_PORT],
         )
@@ -54,6 +61,14 @@ class SettingsStore(context: Context) {
 
     suspend fun setLatencyTrimMs(trimMs: Int) {
         dataStore.edit { it[LATENCY_TRIM_MS] = trimMs }
+    }
+
+    suspend fun setLocalEcho(enabled: Boolean) {
+        dataStore.edit { it[LOCAL_ECHO] = enabled }
+    }
+
+    suspend fun setScoreViewMode(mode: ScoreViewMode) {
+        dataStore.edit { it[SCORE_VIEW_MODE] = mode.name }
     }
 
     suspend fun setLastInputPortKey(key: String?) {
@@ -79,6 +94,8 @@ class SettingsStore(context: Context) {
 
     private companion object {
         val LATENCY_TRIM_MS = intPreferencesKey("latency_trim_ms")
+        val LOCAL_ECHO = booleanPreferencesKey("local_echo")
+        val SCORE_VIEW_MODE = stringPreferencesKey("score_view_mode")
         val LAST_INPUT_PORT = stringPreferencesKey("last_input_port_key")
         val LAST_OUTPUT_PORT = stringPreferencesKey("last_output_port_key")
     }

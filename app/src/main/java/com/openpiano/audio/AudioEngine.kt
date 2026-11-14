@@ -158,7 +158,6 @@ class AudioEngine(context: Context) {
         private val pendingCommands = LongArray(PENDING_CAPACITY)
         private var pendingCount = 0
 
-        private val chunkNanos = burst * NANOS_PER_SECOND / sampleRate
         private val gainStep = 1f / (GAIN_RAMP_SECONDS * sampleRate)
         private var pianoLevel = pianoGain
         private var metronomeLevel = metronomeGain
@@ -260,7 +259,7 @@ class AudioEngine(context: Context) {
             val delta = time - startNanos
             return when {
                 delta <= 0 -> 0
-                delta >= chunkNanos -> burst
+                delta >= burstNanos -> burst
                 else -> (delta * sampleRate / NANOS_PER_SECOND).toInt()
             }
         }
