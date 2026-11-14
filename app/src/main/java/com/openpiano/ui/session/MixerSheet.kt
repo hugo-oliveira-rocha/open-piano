@@ -107,7 +107,7 @@ private fun ChannelRow(
     enabled: Boolean = true,
 ) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(name, Modifier.width(96.dp))
+        Text(name, Modifier.width(120.dp), maxLines = 1)
         Slider(
             value = channel.volume,
             onValueChange = onVolumeChange,

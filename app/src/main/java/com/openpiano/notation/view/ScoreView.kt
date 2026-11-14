@@ -2,7 +2,9 @@ package com.openpiano.notation.view
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -42,6 +44,19 @@ private val PAPER = Color(0xFFFAF8F3)
 private const val DEFAULT_DP_PER_SPACE = 8f
 private const val MIN_DP_PER_SPACE = 4f
 private const val MAX_DP_PER_SPACE = 16f
+
+/**
+ * Side margin of the score, so that the loop handles, which sit on barlines, stay clear of the system back
+ * gesture: the circles are fully on screen and their centres at least this far from either edge (a staff
+ * starts two staff spaces right of its left padding edge, and the handle radius is below this margin at every zoom).
+ *
+ * The wrapped layouts are engraved for the width inside the margin and placed inside a padding, so the gesture
+ * layer's local coordinates already exclude the margin and no hit test needs to know about it; that also holds
+ * while pinching, because the zoom graphics layer scales around the top left corner of the padded area.
+ * [systemGestureExclusion] is only a second line of defence, as Android honours a limited exclusion height per edge.
+ * [ScoreViewMode.HORIZONTAL] scrolls instead, see [HorizontalScore].
+ */
+internal val PAGE_MARGIN = 32.dp
 
 /** An engraved score together with the scale (dp per staff space) it was engraved for. */
 internal class Engraving(val score: EngravedScore, val dpPerSpace: Float)
@@ -101,12 +116,13 @@ fun ScoreView(
     var zoom by rememberSaveable { mutableFloatStateOf(DEFAULT_DP_PER_SPACE) }
     var engravedZoom by rememberSaveable { mutableFloatStateOf(DEFAULT_DP_PER_SPACE) }
 
-    BoxWithConstraints(modifier.background(PAPER).clipToBounds()) {
+    BoxWithConstraints(modifier.background(PAPER).clipToBounds().systemGestureExclusion()) {
         val density = LocalDensity.current.density
         val widthPx = constraints.maxWidth
         val heightPx = constraints.maxHeight
         val layout = if (mode == ScoreViewMode.HORIZONTAL) ScoreLayout.SINGLE_LINE else ScoreLayout.WRAPPED
-        val widthInSpaces = if (layout == ScoreLayout.WRAPPED) widthPx / (engravedZoom * density) else 0f
+        val marginPx = PAGE_MARGIN.value * density
+        val widthInSpaces = if (layout == ScoreLayout.WRAPPED) (widthPx - 2 * marginPx) / (engravedZoom * density) else 0f
         val engraving by rememberEngraving(score, layout, widthInSpaces, engravedZoom)
 
         val current = engraving
@@ -127,6 +143,7 @@ fun ScoreView(
                     onMeasureTap = onMeasureTap,
                     onPinch = { factor -> zoom = (zoom * factor).coerceIn(MIN_DP_PER_SPACE, MAX_DP_PER_SPACE) },
                     onPinchEnd = { engravedZoom = zoom },
+                    modifier = Modifier.padding(horizontal = PAGE_MARGIN),
                 )
                 ScoreViewMode.HORIZONTAL -> HorizontalScore(
                     system = current.score.systems.single(),
@@ -154,6 +171,7 @@ fun ScoreView(
                     loopMeasures = loopMeasures,
                     onLoopMeasuresChange = onLoopMeasuresChange,
                     onMeasureTap = onMeasureTap,
+                    modifier = Modifier.padding(horizontal = PAGE_MARGIN),
                 )
             }
         }
