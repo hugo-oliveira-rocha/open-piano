@@ -3,6 +3,7 @@ package com.openpiano.notation.layout
 import com.openpiano.domain.model.Hand
 import com.openpiano.domain.model.KeySignature
 import com.openpiano.domain.model.NoteEvent
+import com.openpiano.domain.model.Spelling
 import kotlin.math.abs
 
 /**
@@ -24,8 +25,10 @@ internal object Staff {
 
     fun y(hand: Hand, position: Int): Float = y(hand, position.toFloat())
 
-    fun position(note: NoteEvent): Int =
-        note.spelling.octave * 7 + note.spelling.step - if (note.hand == Hand.RIGHT) TREBLE_BOTTOM_LINE else BASS_BOTTOM_LINE
+    fun position(spelling: Spelling, hand: Hand): Int =
+        spelling.octave * 7 + spelling.step - if (hand == Hand.RIGHT) TREBLE_BOTTOM_LINE else BASS_BOTTOM_LINE
+
+    fun position(note: NoteEvent): Int = position(note.spelling, note.hand)
 }
 
 internal object KeyAccidentals {

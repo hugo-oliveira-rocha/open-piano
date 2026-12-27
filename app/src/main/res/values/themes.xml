@@ -3,5 +3,7 @@
     <style name="Theme.OpenPiano" parent="android:Theme.DeviceDefault.DayNight">
         <item name="android:windowActionBar">false</item>
         <item name="android:windowNoTitle">true</item>
+        <!-- Matches the opening animation's background so the system splash hands over without a flash. -->
+        <item name="android:windowSplashScreenBackground">@color/ic_launcher_background</item>
     </style>
 </resources>

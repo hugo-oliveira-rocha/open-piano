@@ -2,10 +2,10 @@ package com.openpiano.notation.layout
 
 import com.openpiano.domain.model.Hand
 
-private const val LEDGER_THICKNESS = 0.16f
-private const val LEDGER_OVERHANG = 0.4f
-private const val FIRST_LEDGER_BELOW = -2
-private const val FIRST_LEDGER_ABOVE = 10
+internal const val LEDGER_THICKNESS = 0.16f
+internal const val LEDGER_OVERHANG = 0.4f
+internal const val FIRST_LEDGER_BELOW = -2
+internal const val FIRST_LEDGER_ABOVE = 10
 private const val STUB_LENGTH = 1f
 private const val TUPLET_SCALE = 0.8f
 private const val TUPLET_DIGIT_WIDTH = 0.98f * TUPLET_SCALE

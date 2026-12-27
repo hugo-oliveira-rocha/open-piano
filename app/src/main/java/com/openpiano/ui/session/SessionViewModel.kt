@@ -23,9 +23,9 @@ import com.openpiano.domain.learn.LearnPath
 import com.openpiano.domain.learn.LearnProgress
 import com.openpiano.domain.learn.PassDecision
 import com.openpiano.domain.learn.PathPosition
-import com.openpiano.domain.model.Hand
 import com.openpiano.domain.model.HandSelection
 import com.openpiano.domain.model.LearnStep
+import com.openpiano.domain.model.LoopRange
 import com.openpiano.domain.model.Score
 import com.openpiano.domain.model.Section
 import com.openpiano.importer.ImportException
@@ -97,9 +97,10 @@ sealed interface SessionUiState {
         val mode: SessionMode = SessionMode.PRACTICE,
         val isRunning: Boolean = false,
         val startMeasure: Int = 0,
-        val loopMeasures: IntRange? = null,
+        val loop: LoopRange? = null,
         val hands: HandSelection = HandSelection.BOTH,
         val accompany: Boolean = false,
+        val playAlong: Boolean = false,
         val counters: PlayCounters = PlayCounters(),
         val lastPress: Judgement? = null,
         /** Result of the previous pass of a looping Play take. */
@@ -197,6 +198,10 @@ class SessionViewModel(
         }
         viewModelScope.launch {
             midiConnectionManager.connection.collect { connection ->
+                if (connection == null) {
+                    // The note-offs of keys held at this moment will never arrive.
+                    controller?.releaseAllKeys()
+                }
                 val running = controller?.takeIf { it.isRunning }
                 if (connection == null && running != null) {
                     running.stop()
@@ -252,8 +257,8 @@ class SessionViewModel(
         controller?.toggleLoop()
     }
 
-    fun onLoopChange(measures: IntRange) {
-        if (learnProgress == null) controller?.setLoop(measures)
+    fun onLoopChange(loop: LoopRange) {
+        if (learnProgress == null) controller?.setLoop(loop)
     }
 
     fun onNextStep() {
@@ -270,16 +275,10 @@ class SessionViewModel(
         viewModelScope.launch { settingsStore.setAutoAdvance(enabled) }
     }
 
-    fun onHandToggle(hand: Hand) {
+    fun onHandsChange(hands: HandSelection) {
         val ready = _uiState.value as? SessionUiState.Ready ?: return
-        val right = ready.hands.includes(Hand.RIGHT) != (hand == Hand.RIGHT)
-        val left = ready.hands.includes(Hand.LEFT) != (hand == Hand.LEFT)
-        val hands = when {
-            right && left -> HandSelection.BOTH
-            right -> HandSelection.RIGHT
-            left -> HandSelection.LEFT
-            else -> return
-        }
+        // Setting the hands stops a running take, so choosing the current ones again must do nothing.
+        if (hands == ready.hands) return
         controller?.setHands(hands)
         updateReady { it.copy(hands = hands) }
     }
@@ -287,6 +286,11 @@ class SessionViewModel(
     fun onAccompanyChange(accompany: Boolean) {
         controller?.setAccompany(accompany)
         updateReady { it.copy(accompany = accompany) }
+    }
+
+    fun onPlayAlongChange(playAlong: Boolean) {
+        controller?.setPlayAlong(playAlong)
+        updateReady { it.copy(playAlong = playAlong) }
     }
 
     fun onBpmChange(bpm: Double) {
@@ -383,7 +387,9 @@ class SessionViewModel(
             return
         }
         val score = try {
+            // The name the user gave the song wins over the title written in the file.
             withContext(Dispatchers.IO) { ScoreLoader.load(File(loaded.filePath), loaded.format, loaded.title) }
+                .copy(title = loaded.title)
         } catch (e: ImportException) {
             _uiState.value = SessionUiState.Failed(e.message)
             return
@@ -418,7 +424,7 @@ class SessionViewModel(
             scheduler = scheduler,
             latencyNanos = { audioEngine.outputLatencyNanos + settings.latencyTrimMs * NANOS_PER_MILLI },
             now = System::nanoTime,
-            output = outputFor(noteColors, PlaybackRunner(scheduler)),
+            output = outputFor(score, noteColors, PlaybackRunner(scheduler)),
             backingTrack = backingTrack,
         ).also { it.tempoScale = loaded.userBpm / loaded.baseBpm }
         _uiState.value = SessionUiState.Ready(
@@ -460,7 +466,7 @@ class SessionViewModel(
         val (section, step) = position
         flushBpmSave()
         controller.setHands(step.hands)
-        controller.setLoop(section.startMeasure..section.endMeasure)
+        controller.setLoop(LoopRange.Measures(section.startMeasure..section.endMeasure))
         controller.backToStart()
         controller.tempoScale = learnTempoScale(section.targetBpm, step)
         updateReady {
@@ -509,7 +515,7 @@ class SessionViewModel(
         }
     }
 
-    private fun outputFor(noteColors: NoteColorState, runner: PlaybackRunner) = object : SessionOutput {
+    private fun outputFor(score: Score, noteColors: NoteColorState, runner: PlaybackRunner) = object : SessionOutput {
         override fun onRunningChanged(running: Boolean) {
             updateReady { it.copy(isRunning = running) }
             if (!running) {
@@ -526,8 +532,8 @@ class SessionViewModel(
             }
         }
 
-        override fun onPositionChanged(startMeasure: Int, loopMeasures: IntRange?) =
-            updateReady { it.copy(startMeasure = startMeasure, loopMeasures = loopMeasures) }
+        override fun onPositionChanged(startMeasure: Int, loop: LoopRange?) =
+            updateReady { it.copy(startMeasure = startMeasure, loop = loop) }
 
         override fun onCursor(tick: Int) {
             restingCursorTick = tick.toDouble()
@@ -536,6 +542,11 @@ class SessionViewModel(
         override fun colorNotes(noteIds: IntArray, color: NoteColor) = noteColors.setAll(noteIds, color)
 
         override fun clearColors() = noteColors.clear()
+
+        override fun markWrongPress(pitch: Int, tick: Double) =
+            noteColors.addWrongPress(pitch, tick, score.measureAt(tick.toInt()).key)
+
+        override fun releaseWrongPress(pitch: Int) = noteColors.removeWrongPress(pitch)
 
         override fun onPlayProgress(counters: PlayCounters, press: Judgement?) =
             updateReady { it.copy(counters = counters, lastPress = press ?: it.lastPress) }

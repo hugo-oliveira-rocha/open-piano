@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalDensity
 import com.openpiano.domain.model.HandSelection
+import com.openpiano.domain.model.LoopRange
 import com.openpiano.notation.layout.EngravedSystem
 import com.openpiano.notation.render.NoteColorState
 import com.openpiano.notation.render.ScorePainter
@@ -39,7 +40,8 @@ private const val MAX_DP_PER_SPACE = 11f
  * that it survives a change of scale.
  *
  * The scroll range extends [PAGE_MARGIN] beyond both ends of the ribbon, so that the first and last barline, where
- * the loop handles sit, can be scrolled clear of the system back gesture zones at the screen edges.
+ * the handles of a measure loop sit, and the notes next to them, where those of a segment sit, can be scrolled clear of
+ * the system back gesture zones at the screen edges.
  */
 @Composable
 internal fun HorizontalScore(
@@ -51,8 +53,10 @@ internal fun HorizontalScore(
     cursorTick: () -> Double,
     followCursor: Boolean,
     activeHands: HandSelection,
-    loopMeasures: IntRange?,
-    onLoopMeasuresChange: (IntRange) -> Unit,
+    loop: LoopRange?,
+    onLoopChange: (LoopRange) -> Unit,
+    onsets: IntArray,
+    canSelectNotes: Boolean,
     onMeasureTap: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -81,8 +85,10 @@ internal fun HorizontalScore(
     ScoreGestureLayer(
         hitTest = { position -> ScoreHit(system, position.x / pixelsPerSpace + scroll, (position.y - top) / pixelsPerSpace) },
         pixelsPerSpace = { pixelsPerSpace },
-        loopMeasures = loopMeasures,
-        onLoopMeasuresChange = onLoopMeasuresChange,
+        loop = loop,
+        onLoopChange = onLoopChange,
+        onsets = onsets,
+        canSelectNotes = canSelectNotes,
         onMeasureTap = onMeasureTap,
         modifier = modifier
             .fillMaxSize()
@@ -93,11 +99,8 @@ internal fun HorizontalScore(
                 .fillMaxSize()
                 .graphicsLayer()
                 .drawBehind {
-                    val left = scroll * pixelsPerSpace
-                    translate(-left, top) {
-                        drawIntoCanvas {
-                            painter.drawSystem(it.nativeCanvas, system, pixelsPerSpace, left, left + size.width, activeHands, noteColors, loopMeasures)
-                        }
+                    translate(-scroll * pixelsPerSpace, top) {
+                        drawIntoCanvas { painter.drawCursor(it.nativeCanvas, system, pixelsPerSpace, cursorTick()) }
                     }
                 },
         )
@@ -106,8 +109,11 @@ internal fun HorizontalScore(
                 .fillMaxSize()
                 .graphicsLayer()
                 .drawBehind {
-                    translate(-scroll * pixelsPerSpace, top) {
-                        drawIntoCanvas { painter.drawCursor(it.nativeCanvas, system, pixelsPerSpace, cursorTick()) }
+                    val left = scroll * pixelsPerSpace
+                    translate(-left, top) {
+                        drawIntoCanvas {
+                            painter.drawSystem(it.nativeCanvas, system, pixelsPerSpace, left, left + size.width, activeHands, noteColors, loop)
+                        }
                     }
                 },
         )

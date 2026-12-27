@@ -8,10 +8,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import com.openpiano.domain.model.HandSelection
+import com.openpiano.domain.model.LoopRange
 import com.openpiano.domain.model.Score
 import com.openpiano.notation.layout.EngravedScore
 import com.openpiano.notation.render.NoteColorState
@@ -31,8 +33,10 @@ internal fun PagedScore(
     followCursor: Boolean,
     turnPagesAhead: Boolean,
     activeHands: HandSelection,
-    loopMeasures: IntRange?,
-    onLoopMeasuresChange: (IntRange) -> Unit,
+    loop: LoopRange?,
+    onLoopChange: (LoopRange) -> Unit,
+    onsets: IntArray,
+    canSelectNotes: Boolean,
     onMeasureTap: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -53,15 +57,18 @@ internal fun PagedScore(
             pages.getOrNull(pagerState.currentPage)?.let { pageHit(engraved, it, pixelsPerSpace, position) }
         },
         pixelsPerSpace = { pixelsPerSpace },
-        loopMeasures = loopMeasures,
-        onLoopMeasuresChange = onLoopMeasuresChange,
+        loop = loop,
+        onLoopChange = onLoopChange,
+        onsets = onsets,
+        canSelectNotes = canSelectNotes,
         onMeasureTap = onMeasureTap,
         modifier = modifier.fillMaxSize(),
     ) {
-        HorizontalPager(pagerState, Modifier.fillMaxSize()) { pageIndex ->
+        // A page starts at the top, where [pageHit] expects it, not centred in the height that includes the inset.
+        HorizontalPager(pagerState, Modifier.fillMaxSize(), verticalAlignment = Alignment.Top) { pageIndex ->
             Column {
                 for (systemIndex in pages[pageIndex]) {
-                    SystemView(engraved, systemIndex, pixelsPerSpace, painter, noteColors, activeHands, loopMeasures, cursorTick)
+                    SystemView(engraved, systemIndex, pixelsPerSpace, painter, noteColors, activeHands, loop, cursorTick)
                 }
             }
         }

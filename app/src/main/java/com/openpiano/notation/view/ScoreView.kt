@@ -24,9 +24,11 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.openpiano.R
 import com.openpiano.domain.model.HandSelection
+import com.openpiano.domain.model.LoopRange
 import com.openpiano.domain.model.Score
 import com.openpiano.notation.layout.EngravedScore
 import com.openpiano.notation.layout.Engraver
@@ -39,16 +41,16 @@ import kotlinx.coroutines.withContext
 enum class ScoreViewMode { VERTICAL, HORIZONTAL, PAGED }
 
 /** The score is always dark on light, whatever the app theme. */
-private val PAPER = Color(0xFFFAF8F3)
+internal val SCORE_PAPER = Color(0xFFFDFCFA)
 
 private const val DEFAULT_DP_PER_SPACE = 8f
 private const val MIN_DP_PER_SPACE = 4f
 private const val MAX_DP_PER_SPACE = 16f
 
 /**
- * Side margin of the score, so that the loop handles, which sit on barlines, stay clear of the system back
- * gesture: the circles are fully on screen and their centres at least this far from either edge (a staff
- * starts two staff spaces right of its left padding edge, and the handle radius is below this margin at every zoom).
+ * Side margin of the score, so that the loop handles, which sit on barlines or just outside the outer notes of a
+ * segment, stay clear of the system back gesture: their edges are at least this far from either side of the screen
+ * (a staff starts two staff spaces right of its left padding edge) and their grips point into the range.
  *
  * The wrapped layouts are engraved for the width inside the margin and placed inside a padding, so the gesture
  * layer's local coordinates already exclude the margin and no hit test needs to know about it; that also holds
@@ -76,7 +78,8 @@ private class CursorClock {
 }
 
 /**
- * Engraved sheet music with a cursor, loop markers and note feedback colours.
+ * Engraved sheet music with a cursor, loop markers and note feedback colours. With [canSelectNotes], a long press and
+ * drag selects a segment of notes of the [activeHands] as the loop.
  *
  * [cursorTick] is read in the draw phase and must not cause recomposition. It should read snapshot state, or
  * [followCursor] must be true for as long as it changes, because that is when the view redraws every frame.
@@ -85,6 +88,9 @@ private class CursorClock {
  * cursor enters the last measure of the current one, which suits in-tempo playing where the player reads ahead;
  * false shows the page that contains the cursor, which suits wait-for-note practice where the player is still
  * looking for the notes under the cursor.
+ *
+ * [bottomInset] is the height covered at the bottom by something floating over the score: the paper runs under it,
+ * but the content can be scrolled, or is paged and scaled, to stay clear of it.
  */
 @Composable
 fun ScoreView(
@@ -95,10 +101,12 @@ fun ScoreView(
     followCursor: Boolean,
     turnPagesAhead: Boolean,
     activeHands: HandSelection,
-    loopMeasures: IntRange?,
-    onLoopMeasuresChange: (IntRange) -> Unit,
+    loop: LoopRange?,
+    onLoopChange: (LoopRange) -> Unit,
     onMeasureTap: (measureIndex: Int) -> Unit,
     modifier: Modifier = Modifier,
+    canSelectNotes: Boolean = false,
+    bottomInset: Dp = 0.dp,
 ) {
     val resources = LocalResources.current
     val painter = remember(resources) { ScorePainter(resources.getFont(R.font.bravura)) }
@@ -111,15 +119,20 @@ fun ScoreView(
         }
     }
     LaunchedEffect(followCursor) { if (followCursor) clock.run() }
+    // Where a selection may start and end; a tied continuation is not struck, so it is no onset.
+    val onsets = remember(score, activeHands) {
+        score.notes.filter { !it.tieStop && activeHands.includes(it.hand) }.map { it.startTick }.distinct().toIntArray()
+    }
 
     // Pinch changes [zoom] live; the score is re-engraved for [engravedZoom] once the gesture ends.
     var zoom by rememberSaveable { mutableFloatStateOf(DEFAULT_DP_PER_SPACE) }
     var engravedZoom by rememberSaveable { mutableFloatStateOf(DEFAULT_DP_PER_SPACE) }
 
-    BoxWithConstraints(modifier.background(PAPER).clipToBounds().systemGestureExclusion()) {
+    BoxWithConstraints(modifier.background(SCORE_PAPER).clipToBounds().systemGestureExclusion()) {
         val density = LocalDensity.current.density
         val widthPx = constraints.maxWidth
-        val heightPx = constraints.maxHeight
+        // At least a pixel, as the layouts divide by it and an inset may exceed a very low window.
+        val heightPx = (constraints.maxHeight - (bottomInset.value * density).toInt()).coerceAtLeast(1)
         val layout = if (mode == ScoreViewMode.HORIZONTAL) ScoreLayout.SINGLE_LINE else ScoreLayout.WRAPPED
         val marginPx = PAGE_MARGIN.value * density
         val widthInSpaces = if (layout == ScoreLayout.WRAPPED) (widthPx - 2 * marginPx) / (engravedZoom * density) else 0f
@@ -138,11 +151,14 @@ fun ScoreView(
                     cursorTick = readCursor,
                     followCursor = followCursor,
                     activeHands = activeHands,
-                    loopMeasures = loopMeasures,
-                    onLoopMeasuresChange = onLoopMeasuresChange,
+                    loop = loop,
+                    onLoopChange = onLoopChange,
+                    onsets = onsets,
+                    canSelectNotes = canSelectNotes,
                     onMeasureTap = onMeasureTap,
                     onPinch = { factor -> zoom = (zoom * factor).coerceIn(MIN_DP_PER_SPACE, MAX_DP_PER_SPACE) },
                     onPinchEnd = { engravedZoom = zoom },
+                    bottomInset = bottomInset,
                     modifier = Modifier.padding(horizontal = PAGE_MARGIN),
                 )
                 ScoreViewMode.HORIZONTAL -> HorizontalScore(
@@ -154,8 +170,10 @@ fun ScoreView(
                     cursorTick = readCursor,
                     followCursor = followCursor,
                     activeHands = activeHands,
-                    loopMeasures = loopMeasures,
-                    onLoopMeasuresChange = onLoopMeasuresChange,
+                    loop = loop,
+                    onLoopChange = onLoopChange,
+                    onsets = onsets,
+                    canSelectNotes = canSelectNotes,
                     onMeasureTap = onMeasureTap,
                 )
                 ScoreViewMode.PAGED -> PagedScore(
@@ -168,8 +186,10 @@ fun ScoreView(
                     followCursor = followCursor,
                     turnPagesAhead = turnPagesAhead,
                     activeHands = activeHands,
-                    loopMeasures = loopMeasures,
-                    onLoopMeasuresChange = onLoopMeasuresChange,
+                    loop = loop,
+                    onLoopChange = onLoopChange,
+                    onsets = onsets,
+                    canSelectNotes = canSelectNotes,
                     onMeasureTap = onMeasureTap,
                     modifier = Modifier.padding(horizontal = PAGE_MARGIN),
                 )

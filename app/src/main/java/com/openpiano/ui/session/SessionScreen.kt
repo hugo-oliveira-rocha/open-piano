@@ -1,34 +1,37 @@
 package com.openpiano.ui.session
 
+import android.content.res.Configuration
 import android.content.res.Resources
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Piano
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -43,20 +46,30 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.openpiano.R
 import com.openpiano.data.MixerChannel
 import com.openpiano.data.Settings
-import com.openpiano.domain.learn.LearnPath
 import com.openpiano.domain.model.Hand
+import com.openpiano.domain.model.HandSelection
 import com.openpiano.domain.model.KeySignature
+import com.openpiano.domain.model.LoopRange
 import com.openpiano.domain.model.Measure
 import com.openpiano.domain.model.NoteEvent
 import com.openpiano.domain.model.PPQ
@@ -68,6 +81,7 @@ import com.openpiano.domain.model.TimeSignature
 import com.openpiano.midi.MidiPortRef
 import com.openpiano.midi.MidiPorts
 import com.openpiano.notation.render.NoteColorState
+import com.openpiano.notation.view.SCORE_PAPER
 import com.openpiano.notation.view.ScoreView
 import com.openpiano.notation.view.ScoreViewMode
 import com.openpiano.session.SessionMode
@@ -89,10 +103,11 @@ class SessionActions(
     val onNextStep: () -> Unit,
     val onAutoAdvanceChange: (Boolean) -> Unit,
     val onLoopToggle: () -> Unit,
-    val onLoopChange: (IntRange) -> Unit,
+    val onLoopChange: (LoopRange) -> Unit,
     val onMeasureTap: (Int) -> Unit,
-    val onHandToggle: (Hand) -> Unit,
+    val onHandsChange: (HandSelection) -> Unit,
     val onAccompanyChange: (Boolean) -> Unit,
+    val onPlayAlongChange: (Boolean) -> Unit,
     val onBpmChange: (Double) -> Unit,
     val onTapTempo: () -> Unit,
     val onBackingOffsetChange: (Int) -> Unit,
@@ -143,8 +158,9 @@ fun SessionScreen(viewModel: SessionViewModel, onBack: () -> Unit, modifier: Mod
             onLoopToggle = viewModel::onLoopToggle,
             onLoopChange = viewModel::onLoopChange,
             onMeasureTap = viewModel::onMeasureTap,
-            onHandToggle = viewModel::onHandToggle,
+            onHandsChange = viewModel::onHandsChange,
             onAccompanyChange = viewModel::onAccompanyChange,
+            onPlayAlongChange = viewModel::onPlayAlongChange,
             onBpmChange = viewModel::onBpmChange,
             onTapTempo = viewModel::onTapTempo,
             onBackingOffsetChange = viewModel::onBackingOffsetChange,
@@ -186,30 +202,41 @@ private fun SessionContent(
 ) {
     var showMixer by rememberSaveable { mutableStateOf(false) }
     val ready = uiState as? SessionUiState.Ready
+    // Only a landscape score may hide the top bar: that is where height is short.
+    val canHideTopBar = ready != null && LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    var topBarHidden by rememberSaveable { mutableStateOf(false) }
+    val showTopBar = !(canHideTopBar && topBarHidden)
     Scaffold(
         modifier = modifier,
+        // The score and the dock handle the side and bottom insets, so the paper reaches the edges.
+        contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top),
         topBar = {
-            TopAppBar(
-                title = { Text(ready?.score?.title.orEmpty()) },
-                navigationIcon = {
-                    IconButton(onClick = actions.onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.session_back))
-                    }
-                },
-                actions = {
-                    if (ready != null) {
-                        ViewModeMenu(ready.settings.scoreViewMode, actions.onViewModeChange)
-                        IconButton(onClick = { showMixer = true }) {
-                            Icon(Icons.Default.Tune, contentDescription = stringResource(R.string.session_mixer))
+            if (showTopBar) {
+                TopAppBar(
+                    title = { Text(ready?.score?.title.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    navigationIcon = {
+                        IconButton(onClick = actions.onBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.session_back))
                         }
-                        IconButton(onClick = actions.onDevicesClick) {
-                            Icon(Icons.Default.Piano, contentDescription = stringResource(R.string.library_devices))
+                    },
+                    actions = {
+                        if (ready != null) {
+                            SessionMenu(ready, actions, onMixerClick = { showMixer = true })
                         }
-                    }
-                },
-            )
+                        if (canHideTopBar) {
+                            IconButton(onClick = { topBarHidden = true }) {
+                                Icon(Icons.Default.ExpandLess, contentDescription = stringResource(R.string.top_bar_hide))
+                            }
+                        }
+                    },
+                )
+            }
         },
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        bottomBar = { ready?.let { ControlBar(it, actions) } },
+        // The Scaffold puts the snackbar above the dock, which keeps clear of the navigation bar itself.
+        snackbarHost = {
+            SnackbarHost(snackbarHostState, if (ready == null) Modifier.navigationBarsPadding() else Modifier)
+        },
     ) { padding ->
         when (uiState) {
             SessionUiState.Loading -> Box(Modifier.fillMaxSize().padding(padding), Alignment.Center) {
@@ -222,7 +249,23 @@ private fun SessionContent(
                 )
             }
             is SessionUiState.Ready -> {
-                ReadyContent(uiState, cursorTick, actions, Modifier.padding(padding))
+                // The score runs on behind the dock, and is told how much of it the dock covers.
+                Box(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
+                    ScorePane(
+                        uiState,
+                        cursorTick,
+                        actions,
+                        bottomInset = padding.calculateBottomPadding(),
+                        Modifier
+                            .fillMaxSize()
+                            // The paper reaches the screen edges; only the notation keeps clear of a cutout or side bar.
+                            .background(SCORE_PAPER)
+                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
+                    )
+                    if (!showTopBar) {
+                        ShowTopBarButton(onClick = { topBarHidden = false }, Modifier.align(Alignment.TopCenter))
+                    }
+                }
                 if (showMixer) {
                     MixerSheet(
                         settings = uiState.settings,
@@ -255,40 +298,25 @@ private fun SessionContent(
     }
 }
 
-/** The score takes the space left by the controls: above them in portrait, beside them in landscape. */
+/** Brings the hidden top bar back; kept small so that it covers as little of the score as it can. */
 @Composable
-private fun ReadyContent(
-    state: SessionUiState.Ready,
-    cursorTick: () -> Double,
-    actions: SessionActions,
-    modifier: Modifier = Modifier,
-) {
-    BoxWithConstraints(modifier.fillMaxSize()) {
-        if (maxWidth > maxHeight) {
-            Row(Modifier.fillMaxSize()) {
-                ScorePane(state, cursorTick, actions, Modifier.weight(1f).fillMaxHeight())
-                Controls(
-                    state,
-                    actions,
-                    Modifier.width(CONTROLS_WIDTH).fillMaxHeight().verticalScroll(rememberScrollState()).padding(8.dp),
-                )
-            }
-        } else {
-            Column(Modifier.fillMaxSize()) {
-                ScorePane(state, cursorTick, actions, Modifier.weight(1f).fillMaxWidth())
-                Controls(state, actions, Modifier.padding(8.dp))
-            }
-        }
+private fun ShowTopBarButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    IconButton(onClick = onClick, modifier = modifier) {
+        Icon(
+            Icons.Default.ExpandMore,
+            contentDescription = stringResource(R.string.top_bar_show),
+            modifier = Modifier.background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.8f), CircleShape),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
-
-private val CONTROLS_WIDTH = 340.dp
 
 @Composable
 private fun ScorePane(
     state: SessionUiState.Ready,
     cursorTick: () -> Double,
     actions: SessionActions,
+    bottomInset: Dp,
     modifier: Modifier = Modifier,
 ) {
     ScoreView(
@@ -299,99 +327,98 @@ private fun ScorePane(
         followCursor = state.isRunning,
         turnPagesAhead = state.mode == SessionMode.PLAY,
         activeHands = state.hands,
-        loopMeasures = state.loopMeasures,
-        onLoopMeasuresChange = actions.onLoopChange,
+        loop = state.loop,
+        onLoopChange = actions.onLoopChange,
         onMeasureTap = actions.onMeasureTap,
         modifier = modifier,
+        canSelectNotes = state.learn == null && !state.isRunning,
+        bottomInset = bottomInset,
     )
 }
 
+/**
+ * Everything that is not needed while playing: the score view, whether the app plays the other hand, of which there
+ * is none with both on, and whether it plays the whole score, the mixer and the keyboard connection.
+ */
 @Composable
-private fun Controls(state: SessionUiState.Ready, actions: SessionActions, modifier: Modifier = Modifier) {
-    val learn = state.learn
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (learn == null) ModeSelector(state.mode, actions.onModeChange) else LearnBanner(learn, state.userBpm)
-        if (state.mode == SessionMode.PLAY) {
-            FeedbackIndicator(
-                counters = state.counters,
-                press = state.lastPress,
-                lastPass = state.lastPass,
-                neededAccuracy = learn?.let { LearnPath.PASS_ACCURACY },
-            )
-        }
-        TransportBar(
-            isRunning = state.isRunning,
-            nextEnabled = !state.isRunning && (learn?.canSkip ?: true),
-            nextDescription = stringResource(if (learn == null) R.string.transport_next_measure else R.string.transport_next_step),
-            onBackToStart = actions.onBackToStart,
-            onPlayStopClick = actions.onPlayStopClick,
-            onNext = if (learn == null) actions.onNextMeasure else actions.onNextStep,
-        ) {
-            if (learn == null) {
-                LoopToggleButton(loopEnabled = state.loopMeasures != null, onLoopToggle = actions.onLoopToggle)
-            } else {
-                AutoAdvanceToggleButton(state.settings.autoAdvance, actions.onAutoAdvanceChange)
-            }
-        }
-        TempoControl(
-            bpm = state.userBpm,
-            enabled = !(state.isRunning && state.mode == SessionMode.PLAY),
-            onBpmChange = actions.onBpmChange,
-            onTapTempo = actions.onTapTempo,
-        )
-        HandsToggles(
-            hands = state.hands,
-            accompany = state.accompany,
-            handsEditable = learn == null,
-            onHandToggle = actions.onHandToggle,
-            onAccompanyChange = actions.onAccompanyChange,
-        )
-    }
-}
-
-@Composable
-private fun ModeSelector(mode: SessionMode, onModeChange: (SessionMode) -> Unit, modifier: Modifier = Modifier) {
-    SingleChoiceSegmentedButtonRow(modifier.fillMaxWidth()) {
-        SessionMode.entries.forEachIndexed { index, entry ->
-            SegmentedButton(
-                selected = entry == mode,
-                onClick = { onModeChange(entry) },
-                shape = SegmentedButtonDefaults.itemShape(index, SessionMode.entries.size),
-                label = { Text(stringResource(entry.labelRes())) },
-            )
-        }
-    }
-}
-
-@Composable
-private fun ViewModeMenu(selected: ScoreViewMode, onChange: (ScoreViewMode) -> Unit) {
+private fun SessionMenu(state: SessionUiState.Ready, actions: SessionActions, onMixerClick: () -> Unit) {
     var expanded by remember { mutableStateOf(false) }
+    val oneHand = state.hands != HandSelection.BOTH
+    fun choose(action: () -> Unit) {
+        expanded = false
+        action()
+    }
     Box {
         IconButton(onClick = { expanded = true }) {
-            Icon(Icons.Default.ViewAgenda, contentDescription = stringResource(R.string.session_view_mode))
+            Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.piece_more_options))
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            ScoreViewMode.entries.forEach { mode ->
-                DropdownMenuItem(
-                    text = { Text(stringResource(mode.labelRes())) },
-                    leadingIcon = if (mode == selected) {
-                        { Icon(Icons.Default.Check, contentDescription = null) }
-                    } else {
-                        null
-                    },
-                    onClick = {
-                        expanded = false
-                        onChange(mode)
-                    },
-                )
+            Text(
+                text = stringResource(R.string.session_view_mode),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelMedium,
+            )
+            Column(Modifier.selectableGroup()) {
+                ScoreViewMode.entries.forEach { mode ->
+                    CheckableItem(
+                        label = stringResource(mode.labelRes()),
+                        checked = mode == state.settings.scoreViewMode,
+                        onClick = { choose { actions.onViewModeChange(mode) } },
+                        oneOfMany = true,
+                    )
+                }
             }
+            HorizontalDivider()
+            CheckableItem(
+                label = stringResource(R.string.hands_accompany),
+                checked = state.accompany && oneHand,
+                enabled = oneHand,
+                onClick = { choose { actions.onAccompanyChange(!state.accompany) } },
+            )
+            CheckableItem(
+                label = stringResource(R.string.hands_play_along),
+                checked = state.playAlong,
+                onClick = { choose { actions.onPlayAlongChange(!state.playAlong) } },
+            )
+            HorizontalDivider()
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.session_mixer)) },
+                leadingIcon = { Icon(Icons.Default.Tune, contentDescription = null) },
+                onClick = { choose(onMixerClick) },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.library_devices)) },
+                leadingIcon = { Icon(Icons.Default.Piano, contentDescription = null) },
+                onClick = { choose(actions.onDevicesClick) },
+            )
         }
     }
 }
 
-private fun SessionMode.labelRes(): Int = when (this) {
-    SessionMode.PRACTICE -> R.string.mode_practice
-    SessionMode.PLAY -> R.string.mode_play
+/** A menu item with a check mark: a switch of its own, or with [oneOfMany] a radio button of a group. */
+@Composable
+private fun CheckableItem(
+    label: String,
+    checked: Boolean,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    oneOfMany: Boolean = false,
+) {
+    DropdownMenuItem(
+        text = { Text(label) },
+        onClick = onClick,
+        modifier = Modifier.semantics {
+            if (oneOfMany) {
+                role = Role.RadioButton
+                selected = checked
+            } else {
+                toggleableState = ToggleableState(checked)
+            }
+        },
+        leadingIcon = { if (checked) Icon(Icons.Default.Check, contentDescription = null) },
+        enabled = enabled,
+    )
 }
 
 private fun ScoreViewMode.labelRes(): Int = when (this) {
@@ -400,7 +427,7 @@ private fun ScoreViewMode.labelRes(): Int = when (this) {
     ScoreViewMode.PAGED -> R.string.view_mode_paged
 }
 
-private val previewScore: Score = run {
+internal val previewScore: Score = run {
     val key = KeySignature(0)
     val time = TimeSignature(4, 4)
     val notes = listOf(
@@ -415,7 +442,7 @@ private val previewScore: Score = run {
     Score("Preview piece", measures, TempoMap(listOf(TempoChange(0, 100.0))))
 }
 
-private val previewActions = SessionActions(
+internal val previewActions = SessionActions(
     onBack = {},
     onDevicesClick = {},
     onDevicesConfirmed = { _, _ -> },
@@ -430,8 +457,9 @@ private val previewActions = SessionActions(
     onLoopToggle = {},
     onLoopChange = {},
     onMeasureTap = {},
-    onHandToggle = {},
+    onHandsChange = {},
     onAccompanyChange = {},
+    onPlayAlongChange = {},
     onBpmChange = {},
     onTapTempo = {},
     onBackingOffsetChange = {},

@@ -54,6 +54,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.openpiano.R
 import com.openpiano.domain.learn.SectionDraft
 import com.openpiano.domain.model.HandSelection
+import com.openpiano.domain.model.LoopRange
 import com.openpiano.domain.model.Section
 import com.openpiano.domain.model.SectionKind
 import com.openpiano.notation.render.NoteColorState
@@ -177,8 +178,9 @@ private fun ScorePane(state: SlicerUiState.Ready, actions: SlicerActions, modifi
         followCursor = false,
         turnPagesAhead = false,
         activeHands = HandSelection.BOTH,
-        loopMeasures = state.draft.range,
-        onLoopMeasuresChange = actions.onSelectionChange,
+        loop = LoopRange.Measures(state.draft.range),
+        // Selecting notes is off here, so the handles of the measure loop are the only source of changes.
+        onLoopChange = { actions.onSelectionChange((it as LoopRange.Measures).measures) },
         onMeasureTap = actions.onMeasureTap,
         modifier = modifier,
     )

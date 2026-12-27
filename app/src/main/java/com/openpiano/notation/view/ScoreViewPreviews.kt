@@ -8,6 +8,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import com.openpiano.domain.model.Hand
 import com.openpiano.domain.model.HandSelection
 import com.openpiano.domain.model.KeySignature
+import com.openpiano.domain.model.LoopRange
 import com.openpiano.domain.model.Measure
 import com.openpiano.domain.model.NoteEvent
 import com.openpiano.domain.model.PPQ
@@ -78,7 +79,7 @@ private val sampleScore: Score = run {
 }
 
 @Composable
-private fun SamplePreview(mode: ScoreViewMode, loopMeasures: IntRange? = null) {
+private fun SamplePreview(mode: ScoreViewMode, loop: LoopRange? = null) {
     val noteColors = remember {
         NoteColorState(sampleScore.notes.size).apply {
             set(0, NoteColor.CORRECT)
@@ -93,8 +94,8 @@ private fun SamplePreview(mode: ScoreViewMode, loopMeasures: IntRange? = null) {
         followCursor = false,
         turnPagesAhead = true,
         activeHands = HandSelection.RIGHT,
-        loopMeasures = loopMeasures,
-        onLoopMeasuresChange = {},
+        loop = loop,
+        onLoopChange = {},
         onMeasureTap = {},
         modifier = Modifier.fillMaxSize(),
     )
@@ -102,7 +103,7 @@ private fun SamplePreview(mode: ScoreViewMode, loopMeasures: IntRange? = null) {
 
 @Preview(showBackground = true, widthDp = 360, heightDp = 360)
 @Composable
-private fun VerticalScoreViewPreview() = SamplePreview(ScoreViewMode.VERTICAL, loopMeasures = 1..2)
+private fun VerticalScoreViewPreview() = SamplePreview(ScoreViewMode.VERTICAL, loop = LoopRange.Measures(1..2))
 
 @Preview(showBackground = true, widthDp = 640, heightDp = 240)
 @Composable

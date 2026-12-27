@@ -16,5 +16,8 @@ data class PieceEntity(
     val userBpm: Double,
     val backingTrackPath: String? = null,
     val backingOffsetMs: Long = 0,
+    val iconPath: String? = null,
+    /** The MIDI imported next to a MusicXML; null when [filePath] is the only score file. */
+    val midiPath: String? = null,
     val createdAt: Long,
 )

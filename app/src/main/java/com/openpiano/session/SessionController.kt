@@ -11,6 +11,7 @@ import com.openpiano.domain.eval.WaitEvent
 import com.openpiano.domain.eval.WaitModeEngine
 import com.openpiano.domain.model.Hand
 import com.openpiano.domain.model.HandSelection
+import com.openpiano.domain.model.LoopRange
 import com.openpiano.domain.model.NoteEvent
 import com.openpiano.domain.model.Score
 import com.openpiano.notation.render.NoteColor
@@ -40,7 +41,7 @@ sealed interface TakeResult {
 interface SessionOutput {
     fun onRunningChanged(running: Boolean)
 
-    fun onPositionChanged(startMeasure: Int, loopMeasures: IntRange?)
+    fun onPositionChanged(startMeasure: Int, loop: LoopRange?)
 
     /** Where the cursor rests while the clock is not moving it: the start position or the awaited chord. */
     fun onCursor(tick: Int)
@@ -48,6 +49,12 @@ interface SessionOutput {
     fun colorNotes(noteIds: IntArray, color: NoteColor)
 
     fun clearColors()
+
+    /** A key of [pitch] that is not in the score was pressed; show it at score position [tick] while it is held. */
+    fun markWrongPress(pitch: Int, tick: Double)
+
+    /** The key of [pitch] was released; remove its wrong-press notehead, if any. */
+    fun releaseWrongPress(pitch: Int)
 
     /** [press] is the judgement of the key press that caused the update, null if only missed notes did. */
     fun onPlayProgress(counters: PlayCounters, press: Judgement?)
@@ -59,20 +66,26 @@ interface SessionOutput {
 }
 
 private const val DEFAULT_LOOP_MEASURES = 4
+private const val MISS_FLASH_NANOS = 400_000_000L
 
 /**
  * One practice session over a score: the start position, the loop and the hands, and the takes played from them.
- * A take runs from the start measure to the end of the loop, or of the piece when there is no loop.
+ * The loop is either whole measures or a segment of notes. A take runs from the start measure to the end of the loop,
+ * or of the piece when there is no loop; with a segment it runs from the segment's first note to its end.
  *
  * Practice waits for each chord and has no clock. Play counts in one measure, then runs the [clock] at the tempo scale
- * with the [scheduler] sounding the metronome and the accompaniment, and judges every key press at the position the
- * player was hearing when pressing: the press time minus [latencyNanos].
+ * with the [scheduler] sounding the metronome and the accompaniment, or the whole score when playing along, and judges
+ * every key press at the position the player was hearing when pressing: the press time minus [latencyNanos].
+ *
+ * A note is green or red only while the key that played it is held, even after its pass or take has ended. A missed
+ * note has no key, so it flashes red briefly instead.
  *
  * A [backingTrack] is started with every Play pass, at the position of the take's first tick, and stopped with the take.
  * Practice has no clock to keep it in sync, so it stays silent there.
  *
  * Not thread safe: call everything from one thread. [now] is the time base of the clock and of the press timestamps.
- * Changing hands, accompaniment or loop stops a running take; moving the start position is ignored while one runs.
+ * Changing hands, accompaniment, play-along or loop stops a running take; moving the start position is ignored while
+ * one runs, and while a segment is set because that starts at its first note.
  */
 class SessionController(
     private val score: Score,
@@ -91,11 +104,21 @@ class SessionController(
         }
     }
 
+    /** A missed note, red until [untilNanos]. */
+    private class Flash(val noteIds: IntArray, val untilNanos: Long)
+
     private val evalConfig = EvalConfig()
     private val lastMeasure = score.measures.lastIndex
     private var take: Take? = null
     private var hands = HandSelection.BOTH
     private var accompany = false
+    private var playAlong = false
+
+    /** The notes coloured by each held pitch. */
+    private val heldNotes = mutableMapOf<Int, IntArray>()
+
+    /** In the order they expire. */
+    private val flashes = ArrayDeque<Flash>()
 
     /** Written tempo is 1.0; applied when a Play take starts. */
     var tempoScale = 1.0
@@ -107,15 +130,23 @@ class SessionController(
     var startMeasure = 0
         private set
 
-    var loopMeasures: IntRange? = null
+    var loop: LoopRange? = null
         private set
+
+    /** Exclusive end of a segment loop, found once in [setLoop] as [endTick] is read on every frame. */
+    private var segmentEndTick = 0
 
     val isRunning: Boolean get() = take != null
 
-    private val firstTick: Int get() = score.measures[startMeasure].startTick
+    private val firstTick: Int
+        get() = (loop as? LoopRange.Notes)?.firstTick ?: score.measures[startMeasure].startTick
 
     private val endTick: Int
-        get() = score.measures[loopMeasures?.last ?: lastMeasure].let { it.startTick + it.lengthTicks }
+        get() = when (val current = loop) {
+            is LoopRange.Notes -> segmentEndTick
+            is LoopRange.Measures -> measureEndTick(current.measures.last)
+            null -> measureEndTick(lastMeasure)
+        }
 
     fun setHands(value: HandSelection) {
         stop()
@@ -127,36 +158,55 @@ class SessionController(
         accompany = value
     }
 
-    fun setLoop(measures: IntRange?) {
+    fun setPlayAlong(value: Boolean) {
         stop()
-        loopMeasures = measures
-        if (measures != null) startMeasure = startMeasure.coerceIn(measures)
+        playAlong = value
+    }
+
+    fun setLoop(value: LoopRange?) {
+        stop()
+        loop = value
+        when (value) {
+            is LoopRange.Measures -> startMeasure = startMeasure.coerceIn(value.measures)
+            // The measure of the first note gives the count-in its length, and is where the start stays without the loop.
+            is LoopRange.Notes -> {
+                startMeasure = score.measureAt(value.firstTick).index
+                segmentEndTick = segmentEnd(value.lastTick)
+            }
+            null -> Unit
+        }
         positionChanged()
     }
 
     /** Turns the loop on with [DEFAULT_LOOP_MEASURES] measures from the start position, or off. */
-    fun toggleLoop() =
-        setLoop(if (loopMeasures == null) startMeasure..minOf(startMeasure + DEFAULT_LOOP_MEASURES - 1, lastMeasure) else null)
+    fun toggleLoop() = setLoop(
+        if (loop == null) {
+            LoopRange.Measures(startMeasure..minOf(startMeasure + DEFAULT_LOOP_MEASURES - 1, lastMeasure))
+        } else {
+            null
+        },
+    )
 
-    fun backToStart() = moveStart(loopMeasures?.first ?: 0)
+    fun backToStart() = moveStart(loopedMeasures()?.first ?: 0)
 
-    fun nextMeasure() = moveStart(minOf(startMeasure + 1, loopMeasures?.last ?: lastMeasure))
+    fun nextMeasure() = moveStart(minOf(startMeasure + 1, loopedMeasures()?.last ?: lastMeasure))
 
     /** The start position must lie inside the loop, so a tap outside it is ignored. */
     fun tapMeasure(index: Int) {
-        if (index in (loopMeasures ?: 0..lastMeasure)) moveStart(index)
+        if (index in (loopedMeasures() ?: 0..lastMeasure)) moveStart(index)
     }
 
     fun start(mode: SessionMode) {
         if (take != null) return
         output.onRunningChanged(true)
+        forgetColors()
         when (mode) {
             SessionMode.PRACTICE -> startPractice()
             SessionMode.PLAY -> startPlayPass()
         }
     }
 
-    /** Ends the take without a result; the colours stay. */
+    /** Ends the take without a result; the notes of keys still held stay coloured until released. */
     fun stop() {
         if (take != null) halt()
     }
@@ -165,8 +215,15 @@ class SessionController(
         when (val current = take) {
             is Take.Practice -> onPracticePress(current, pitch)
             is Take.Play -> {
-                val judgement = current.engine.onNoteOn(pitch, heardTick(timestampNanos))
-                judge(current, judgement)
+                val heard = heardTick(timestampNanos)
+                val judgement = current.engine.onNoteOn(pitch, heard)
+                count(current, judgement.verdict)
+                when (judgement.verdict) {
+                    // Only the wrong key is shown, not the note that was due.
+                    Verdict.WRONG_NOTE -> output.markWrongPress(pitch, heard.coerceAtLeast(firstTick.toDouble()))
+                    Verdict.CORRECT -> colorHeld(pitch, judgement.noteIds, NoteColor.CORRECT)
+                    Verdict.EARLY, Verdict.LATE -> colorHeld(pitch, judgement.noteIds, NoteColor.WRONG)
+                }
                 output.onPlayProgress(current.counters, judgement)
             }
             null -> Unit
@@ -174,34 +231,52 @@ class SessionController(
     }
 
     fun onNoteOff(pitch: Int) {
-        val practice = take as? Take.Practice ?: return
-        (practice.engine.onNoteOff(pitch) as? WaitEvent.Released)?.let { output.colorNotes(it.noteIds, NoteColor.DEFAULT) }
+        output.releaseWrongPress(pitch)
+        heldNotes.remove(pitch)?.let { output.colorNotes(it, NoteColor.DEFAULT) }
+        (take as? Take.Practice)?.engine?.onNoteOff(pitch)
     }
 
-    /** Call about every frame while a take runs: finalises missed notes and ends the pass past the range end. */
+    /** Forgets every held key, for when the keyboard is gone and no note-off will arrive. */
+    fun releaseAllKeys() = forgetColors()
+
+    /** Call about every frame of a take: handles missed notes and their flashes, and ends a pass past its end. */
     fun tick(nowNanos: Long) {
         val play = take as? Take.Play ?: return
+        while (flashes.isNotEmpty() && flashes.first().untilNanos <= nowNanos) {
+            output.colorNotes(flashes.removeFirst().noteIds, NoteColor.DEFAULT)
+        }
         val tick = heardTick(nowNanos)
         val misses = play.engine.advanceTo(tick)
         if (misses.isNotEmpty()) {
-            misses.forEach { judge(play, it) }
+            misses.forEach { miss(play, it, nowNanos) }
             output.onPlayProgress(play.counters, null)
         }
-        if (isPastEnd(tick)) endPlayPass(play)
+        if (isPastEnd(tick)) endPlayPass(play, nowNanos)
     }
 
     /** The cursor of a running Play take: what the player hears, never before the take's first note; null otherwise. */
     fun playCursorTick(nowNanos: Long): Double? =
         if (take is Take.Play) heardTick(nowNanos).coerceAtLeast(firstTick.toDouble()) else null
 
+    private fun loopedMeasures(): IntRange? = (loop as? LoopRange.Measures)?.measures
+
+    private fun measureEndTick(index: Int): Int = score.measures[index].let { it.startTick + it.lengthTicks }
+
+    /** Where the chord at [lastTick] gives way: the next onset of either hand, or its measure's end if that is sooner. */
+    private fun segmentEnd(lastTick: Int): Int {
+        val measureEnd = measureEndTick(score.measureAt(lastTick).index)
+        val nextOnset = score.notes.firstOrNull { !it.tieStop && it.startTick > lastTick }?.startTick
+        return minOf(nextOnset ?: measureEnd, measureEnd)
+    }
+
     private fun moveStart(measure: Int) {
-        if (take != null) return
+        if (take != null || loop is LoopRange.Notes) return
         startMeasure = measure
         positionChanged()
     }
 
     private fun positionChanged() {
-        output.onPositionChanged(startMeasure, loopMeasures)
+        output.onPositionChanged(startMeasure, loop)
         output.onCursor(firstTick)
     }
 
@@ -212,14 +287,27 @@ class SessionController(
             backingTrack.stop()
         }
         take = null
+        // Flashes end in tick(), which only works on a running take.
+        flashes.forEach { output.colorNotes(it.noteIds, NoteColor.DEFAULT) }
+        flashes.clear()
         output.onRunningChanged(false)
         output.onCursor(firstTick)
     }
 
     private fun timeline() = ChordTimeline.build(score, hands, firstTick, endTick)
 
-    private fun startPractice() {
+    private fun forgetColors() {
+        heldNotes.clear()
+        flashes.clear()
         output.clearColors()
+    }
+
+    private fun colorHeld(pitch: Int, noteIds: IntArray, color: NoteColor) {
+        heldNotes[pitch] = noteIds
+        output.colorNotes(noteIds, color)
+    }
+
+    private fun startPractice() {
         val practice = Take.Practice(WaitModeEngine(timeline()))
         take = practice
         advanceCursor(practice)
@@ -228,10 +316,10 @@ class SessionController(
     private fun onPracticePress(practice: Take.Practice, pitch: Int) {
         when (val event = practice.engine.onNoteOn(pitch)) {
             is WaitEvent.Matched -> {
-                output.colorNotes(event.noteIds, NoteColor.CORRECT)
+                colorHeld(pitch, event.noteIds, NoteColor.CORRECT)
                 if (event.chordCompleted) advanceCursor(practice)
             }
-            is WaitEvent.Wrong -> output.colorNotes(event.pendingNoteIds, NoteColor.WRONG)
+            is WaitEvent.Wrong -> output.markWrongPress(event.pitch, checkNotNull(practice.engine.currentTick).toDouble())
             else -> Unit
         }
     }
@@ -242,7 +330,7 @@ class SessionController(
         when {
             tick != null -> output.onCursor(tick)
             // A range without chords would restart forever, so only a range that had chords loops.
-            loopMeasures != null && practice.engine.report().totalChords > 0 -> startPractice()
+            loop != null && practice.engine.report().totalChords > 0 -> startPractice()
             else -> {
                 halt()
                 output.onFinished(TakeResult.Practice(practice.engine.report()))
@@ -251,7 +339,6 @@ class SessionController(
     }
 
     private fun startPlayPass() {
-        output.clearColors()
         val play = Take.Play(TempoModeEngine(timeline(), score.tempoMap, tempoScale, evalConfig))
         take = play
         output.onPlayProgress(play.counters, null)
@@ -261,17 +348,17 @@ class SessionController(
         clock.seek((firstTick - score.measures[startMeasure].time.ticksPerMeasure).toDouble(), at)
         scheduler.notesFromTick = firstTick
         scheduler.endTick = endTick
-        scheduler.playRightHand = accompany && !hands.includes(Hand.RIGHT)
-        scheduler.playLeftHand = accompany && !hands.includes(Hand.LEFT)
+        scheduler.playRightHand = playAlong || (accompany && !hands.includes(Hand.RIGHT))
+        scheduler.playLeftHand = playAlong || (accompany && !hands.includes(Hand.LEFT))
         scheduler.reset()
         clock.start(at)
         backingTrack.startAt(firstTick, clock.wallNanosAt(firstTick.toDouble()), tempoScale)
     }
 
-    private fun endPlayPass(play: Take.Play) {
-        play.engine.finish().forEach { judge(play, it) }
+    private fun endPlayPass(play: Take.Play, nowNanos: Long) {
+        play.engine.finish().forEach { miss(play, it, nowNanos) }
         val report = play.engine.report()
-        if (loopMeasures != null && output.onPassCompleted(report) == AfterPass.REPEAT) {
+        if (loop != null && output.onPassCompleted(report) == AfterPass.REPEAT) {
             startPlayPass()
         } else {
             halt()
@@ -279,11 +366,15 @@ class SessionController(
         }
     }
 
-    private fun judge(play: Take.Play, judgement: Judgement) {
-        val color = if (judgement.verdict == Verdict.CORRECT) NoteColor.CORRECT else NoteColor.WRONG
-        if (judgement.noteIds.isNotEmpty()) output.colorNotes(judgement.noteIds, color)
+    private fun miss(play: Take.Play, judgement: Judgement, nowNanos: Long) {
+        output.colorNotes(judgement.noteIds, NoteColor.WRONG)
+        flashes.addLast(Flash(judgement.noteIds, nowNanos + MISS_FLASH_NANOS))
+        count(play, judgement.verdict)
+    }
+
+    private fun count(play: Take.Play, verdict: Verdict) {
         val counters = play.counters
-        play.counters = when (judgement.verdict) {
+        play.counters = when (verdict) {
             Verdict.CORRECT -> counters.copy(correct = counters.correct + 1)
             Verdict.WRONG_NOTE -> counters.copy(wrongNote = counters.wrongNote + 1)
             Verdict.EARLY -> counters.copy(early = counters.early + 1)

@@ -13,13 +13,14 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.DpSize
 import com.openpiano.domain.model.HandSelection
+import com.openpiano.domain.model.LoopRange
 import com.openpiano.notation.layout.EngravedScore
 import com.openpiano.notation.render.NoteColorState
 import com.openpiano.notation.render.ScorePainter
 
 /**
- * One system drawn at [pixelsPerSpace]. The notation and the cursor sit in separate layers, so a cursor that
- * moves every frame never re-records the notation.
+ * One system drawn at [pixelsPerSpace]. The cursor and the notation sit in separate layers, the cursor below so
+ * that the notes stay on top of it, and a cursor that moves every frame never re-records the notation.
  */
 @Composable
 internal fun SystemView(
@@ -29,7 +30,7 @@ internal fun SystemView(
     painter: ScorePainter,
     noteColors: NoteColorState,
     activeHands: HandSelection,
-    loopMeasures: IntRange?,
+    loop: LoopRange?,
     cursorTick: () -> Double,
     modifier: Modifier = Modifier,
 ) {
@@ -43,8 +44,9 @@ internal fun SystemView(
                 .fillMaxSize()
                 .graphicsLayer()
                 .drawBehind {
-                    drawIntoCanvas {
-                        painter.drawSystem(it.nativeCanvas, system, pixelsPerSpace, 0f, this.size.width, activeHands, noteColors, loopMeasures)
+                    val tick = cursorTick()
+                    if (engraved.systemIndexForTick(tick) == systemIndex) {
+                        drawIntoCanvas { painter.drawCursor(it.nativeCanvas, system, pixelsPerSpace, tick) }
                     }
                 },
         )
@@ -53,9 +55,8 @@ internal fun SystemView(
                 .fillMaxSize()
                 .graphicsLayer()
                 .drawBehind {
-                    val tick = cursorTick()
-                    if (engraved.systemIndexForTick(tick) == systemIndex) {
-                        drawIntoCanvas { painter.drawCursor(it.nativeCanvas, system, pixelsPerSpace, tick) }
+                    drawIntoCanvas {
+                        painter.drawSystem(it.nativeCanvas, system, pixelsPerSpace, 0f, this.size.width, activeHands, noteColors, loop)
                     }
                 },
         )

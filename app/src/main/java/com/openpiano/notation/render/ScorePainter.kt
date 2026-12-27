@@ -6,29 +6,47 @@ import android.graphics.Path
 import android.graphics.Typeface
 import com.openpiano.domain.model.Hand
 import com.openpiano.domain.model.HandSelection
+import com.openpiano.domain.model.LoopRange
 import com.openpiano.notation.layout.EngravedSystem
+import com.openpiano.notation.layout.FIRST_LEDGER_ABOVE
+import com.openpiano.notation.layout.FIRST_LEDGER_BELOW
+import com.openpiano.notation.layout.LEDGER_OVERHANG
+import com.openpiano.notation.layout.LEDGER_THICKNESS
+import com.openpiano.notation.layout.Metrics
 import com.openpiano.notation.layout.NotationMetrics
+import com.openpiano.notation.layout.Smufl
 import com.openpiano.notation.layout.lowerBound
 import kotlin.math.max
 import kotlin.math.min
 
 private const val INK = 0xFF1C1B1F.toInt()
 private const val INK_DIMMED = 0x471C1B1F
+private const val STAFF_INK = 0xFF84828A.toInt() // softer than the notes on it, still clear as a hairline
 private const val CORRECT = 0xFF1B7F3A.toInt()
 private const val CORRECT_DIMMED = 0x471B7F3A
 private const val WRONG = 0xFFC62828.toInt()
 private const val WRONG_DIMMED = 0x47C62828
 private const val ACCENT = 0xFF3B5BA9.toInt()
-private const val LOOP_TINT = 0x243B5BA9
-private const val CURSOR = 0x80E8590C.toInt()
+private const val LOOP_TINT = 0x183B5BA9
+private const val CURSOR = 0x99FFB454.toInt() // amber, so that it is never taken for the red of a wrong note
 
-private const val HANDLE_STEM_THICKNESS = 0.2f
-private const val CURSOR_WIDTH = 0.5f
+// In staff spaces.
+private const val CURSOR_WIDTH = 1.8f
+private const val CURSOR_CORNER = 0.6f
+private const val LOOP_CORNER = 0.6f
+private const val LOOP_EDGE_THICKNESS = 0.25f
+private const val LOOP_EDGE_INSET = 0.25f // keeps the edge line inside the rounded corners of the tint
+private const val GRIP_WIDTH = 1.1f // below half a one-note segment, so that its two grips stay apart
+private const val GRIP_HEIGHT = 2.4f
+private const val GRIP_CORNER = 0.6f
+
+private const val MIN_CURSOR_WIDTH_PX = 3f
 private const val MIN_STROKE_PX = 1f
+private const val BLACK_NOTEHEAD_VALUE = 2 // a quarter
 
 /**
- * Draws [EngravedSystem]s with a Bravura [Typeface]. All state lives in preallocated paints and one path, so
- * drawing allocates nothing. Not thread-safe; use it from the draw phase only.
+ * Draws [EngravedSystem]s with a Bravura [Typeface]. All state lives in preallocated objects, so drawing allocates
+ * nothing. Not thread-safe; use it from the draw phase only.
  */
 internal class ScorePainter(typeface: Typeface) {
     private val glyphPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -41,6 +59,8 @@ internal class ScorePainter(typeface: Typeface) {
     }
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val path = Path()
+    private val corners = FloatArray(8) // x and y radius per corner: top left, top right, bottom right, bottom left
+    private val glyphChar = CharArray(1)
 
     // Indexed by NoteColor.ordinal.
     private val activeColors = intArrayOf(INK, CORRECT, WRONG)
@@ -58,7 +78,7 @@ internal class ScorePainter(typeface: Typeface) {
         clipRight: Float,
         activeHands: HandSelection,
         noteColors: NoteColorState,
-        loop: IntRange?,
+        loop: LoopRange?,
     ) {
         noteColors.observeChanges()
         val activeMask = (if (activeHands.includes(Hand.RIGHT)) 1 else 0) or (if (activeHands.includes(Hand.LEFT)) 2 else 0)
@@ -69,31 +89,51 @@ internal class ScorePainter(typeface: Typeface) {
         drawSegments(canvas, system, pixelsPerSpace, left, right, activeMask)
         drawTies(canvas, system, pixelsPerSpace, left, right, activeMask)
         drawGlyphs(canvas, system, pixelsPerSpace, left, right, activeMask, noteColors)
-        if (loop != null) drawLoopHandles(canvas, system, pixelsPerSpace, loop)
+        drawWrongPresses(canvas, system, pixelsPerSpace, noteColors)
+        if (loop != null) drawLoopEdges(canvas, system, pixelsPerSpace, loop)
     }
 
     fun drawCursor(canvas: Canvas, system: EngravedSystem, pixelsPerSpace: Float, tick: Double) {
         val x = system.xAtTick(tick) * pixelsPerSpace
-        val halfWidth = max(CURSOR_WIDTH * pixelsPerSpace, 3f) / 2
+        val halfWidth = max(CURSOR_WIDTH * pixelsPerSpace, MIN_CURSOR_WIDTH_PX) / 2
+        val corner = CURSOR_CORNER * pixelsPerSpace
         fillPaint.color = CURSOR
-        canvas.drawRect(x - halfWidth, 0f, x + halfWidth, system.height * pixelsPerSpace, fillPaint)
+        canvas.drawRoundRect(x - halfWidth, 0f, x + halfWidth, system.height * pixelsPerSpace, corner, corner, fillPaint)
     }
 
     private fun isActive(hand: Int, activeMask: Int): Boolean = hand < 0 || (activeMask shr hand) and 1 != 0
 
-    private fun drawLoopTint(canvas: Canvas, system: EngravedSystem, px: Float, loop: IntRange) {
-        val first = max(loop.first, system.firstMeasure)
-        val last = min(loop.last, system.endMeasure - 1)
-        if (first > last) return
+    private fun drawLoopTint(canvas: Canvas, system: EngravedSystem, px: Float, loop: LoopRange) {
+        val outside = when (loop) {
+            is LoopRange.Measures -> loop.measures.last < system.firstMeasure || loop.measures.first >= system.endMeasure
+            is LoopRange.Notes -> loop.lastTick < system.startTick || loop.firstTick >= system.endTick
+        }
+        if (outside) return
+        // NaN is an end that lies in another system, so the tint runs square to this system's own edge.
+        val start = LoopHandles.startX(system, loop)
+        val end = LoopHandles.endX(system, loop)
+        val left = if (start.isNaN()) system.measureX.first() else start
+        val right = if (end.isNaN()) system.measureX.last() else end
+        val corner = LOOP_CORNER * px
+        setCorners(left = if (start.isNaN()) 0f else corner, right = if (end.isNaN()) 0f else corner)
         fillPaint.color = LOOP_TINT
-        canvas.drawRect(
-            system.measureX[first - system.firstMeasure] * px, 0f,
-            system.measureX[last - system.firstMeasure + 1] * px, system.height * px, fillPaint,
-        )
+        drawRounded(canvas, left * px, 0f, right * px, system.height * px)
+    }
+
+    private fun setCorners(left: Float, right: Float) {
+        corners.fill(left)
+        corners.fill(right, 2, 6)
+    }
+
+    /** Fills a rectangle whose corners were last given to [setCorners]. */
+    private fun drawRounded(canvas: Canvas, left: Float, top: Float, right: Float, bottom: Float) {
+        path.reset()
+        path.addRoundRect(left, top, right, bottom, corners, Path.Direction.CW)
+        canvas.drawPath(path, fillPaint)
     }
 
     private fun drawStaffLines(canvas: Canvas, system: EngravedSystem, px: Float, left: Float, right: Float) {
-        strokePaint.color = INK
+        strokePaint.color = STAFF_INK
         strokePaint.strokeWidth = max(NotationMetrics.STAFF_LINE_THICKNESS * px, MIN_STROKE_PX)
         val startX = max(system.staffLeft, left) * px
         val endX = min(system.width, right) * px
@@ -166,18 +206,70 @@ internal class ScorePainter(typeface: Typeface) {
         }
     }
 
-    private fun drawLoopHandles(canvas: Canvas, system: EngravedSystem, px: Float, loop: IntRange) {
-        drawHandle(canvas, system, px, LoopHandles.startX(system, loop))
-        drawHandle(canvas, system, px, LoopHandles.endX(system, loop))
+    private fun drawWrongPresses(canvas: Canvas, system: EngravedSystem, px: Float, noteColors: NoteColorState) {
+        val presses = noteColors.wrongPresses
+        if (presses.isEmpty()) return
+        glyphPaint.textSize = NotationMetrics.GLYPH_FONT_SIZE * px
+        glyphPaint.color = WRONG
+        strokePaint.color = WRONG
+        strokePaint.strokeWidth = max(LEDGER_THICKNESS * px, MIN_STROKE_PX)
+        val width = Metrics.headWidth(BLACK_NOTEHEAD_VALUE)
+        for (press in presses) {
+            if (press.tick < system.startTick || press.tick >= system.endTick) continue
+            val top = if (press.hand == Hand.RIGHT) system.trebleTop else system.bassTop
+            val y = (top + 4f - press.position / 2f) * px
+            val headLeft = system.xAtTick(press.tick) - width / 2
+            drawGlyph(canvas, Smufl.notehead(BLACK_NOTEHEAD_VALUE), headLeft * px, y)
+            press.accidental?.let {
+                drawGlyph(canvas, Smufl.accidental(it), (headLeft - Metrics.ACCIDENTAL_GAP - Metrics.ACCIDENTAL_SLOT) * px, y)
+            }
+            val ledgerLeft = (headLeft - LEDGER_OVERHANG) * px
+            val ledgerRight = (headLeft + width + LEDGER_OVERHANG) * px
+            for (position in FIRST_LEDGER_BELOW downTo press.position step 2) {
+                drawLedger(canvas, top, position, px, ledgerLeft, ledgerRight)
+            }
+            for (position in FIRST_LEDGER_ABOVE..press.position step 2) {
+                drawLedger(canvas, top, position, px, ledgerLeft, ledgerRight)
+            }
+        }
     }
 
-    private fun drawHandle(canvas: Canvas, system: EngravedSystem, px: Float, x: Float) {
+    private fun drawGlyph(canvas: Canvas, char: Char, x: Float, y: Float) {
+        glyphChar[0] = char
+        canvas.drawText(glyphChar, 0, 1, x, y, glyphPaint)
+    }
+
+    private fun drawLedger(canvas: Canvas, top: Float, position: Int, px: Float, left: Float, right: Float) {
+        val y = (top + 4f - position / 2f) * px
+        canvas.drawLine(left, y, right, y, strokePaint)
+    }
+
+    private fun drawLoopEdges(canvas: Canvas, system: EngravedSystem, px: Float, loop: LoopRange) {
+        drawEdge(canvas, system, px, LoopHandles.startX(system, loop), inward = 1f)
+        drawEdge(canvas, system, px, LoopHandles.endX(system, loop), inward = -1f)
+    }
+
+    /**
+     * A line at [x] with a grip tab, both on the side of the range ([inward] is 1 to the right, -1 to the left), so
+     * that nothing reaches past an edge of the range, where a page could cut it off.
+     */
+    private fun drawEdge(canvas: Canvas, system: EngravedSystem, px: Float, x: Float, inward: Float) {
         if (x.isNaN()) return
-        val centreY = LoopHandles.centreY(system)
-        strokePaint.color = ACCENT
-        strokePaint.strokeWidth = HANDLE_STEM_THICKNESS * px
-        canvas.drawLine(x * px, centreY * px, x * px, system.trebleTop * px, strokePaint)
+        val edge = x * px
         fillPaint.color = ACCENT
-        canvas.drawCircle(x * px, centreY * px, LoopHandles.RADIUS * px, fillPaint)
+
+        val thickness = max(LOOP_EDGE_THICKNESS * px, MIN_STROKE_PX)
+        val lineEnd = edge + inward * thickness
+        val inset = LOOP_EDGE_INSET * px
+        val bottom = system.height * px - inset
+        val round = thickness / 2
+        canvas.drawRoundRect(min(edge, lineEnd), inset, max(edge, lineEnd), bottom, round, round, fillPaint)
+
+        val tip = edge + inward * GRIP_WIDTH * px
+        val centreY = LoopHandles.centreY(system) * px
+        val halfHeight = GRIP_HEIGHT * px / 2
+        val corner = GRIP_CORNER * px
+        setCorners(left = if (inward < 0) corner else 0f, right = if (inward > 0) corner else 0f)
+        drawRounded(canvas, min(edge, tip), centreY - halfHeight, max(edge, tip), centreY + halfHeight)
     }
 }

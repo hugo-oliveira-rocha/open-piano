@@ -123,7 +123,9 @@ class SlicerViewModel(
             return
         }
         val score = try {
+            // The name the user gave the song wins over the title written in the file.
             withContext(Dispatchers.IO) { ScoreLoader.load(File(piece.filePath), piece.format, piece.title) }
+                .copy(title = piece.title)
         } catch (e: ImportException) {
             _uiState.value = SlicerUiState.Failed(e.message)
             return
