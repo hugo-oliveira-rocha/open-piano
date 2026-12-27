@@ -17,8 +17,20 @@ android {
         versionName = "1.0"
     }
 
+    // Release signing uses properties from ~/.gradle/gradle.properties; without them the APK is unsigned.
+    val keystore = providers.gradleProperty("OPENPIANO_KEYSTORE").orNull
+    if (!keystore.isNullOrEmpty()) {
+        signingConfigs.create("release") {
+            storeFile = file(keystore)
+            storePassword = providers.gradleProperty("OPENPIANO_KEYSTORE_PASSWORD").orNull
+            keyAlias = "openpiano"
+            keyPassword = storePassword
+        }
+    }
+
     buildTypes {
         release {
+            signingConfig = signingConfigs.findByName("release")
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
