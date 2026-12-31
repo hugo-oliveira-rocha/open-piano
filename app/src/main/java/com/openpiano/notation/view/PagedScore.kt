@@ -64,7 +64,7 @@ internal fun PagedScore(
         onMeasureTap = onMeasureTap,
         modifier = modifier.fillMaxSize(),
     ) {
-        // A page starts at the top, where [pageHit] expects it, not centred in the height that includes the inset.
+        // A page starts at the top, where [pageHit] expects it, not centred in the height.
         HorizontalPager(pagerState, Modifier.fillMaxSize(), verticalAlignment = Alignment.Top) { pageIndex ->
             Column {
                 for (systemIndex in pages[pageIndex]) {

@@ -1,5 +1,6 @@
 package com.openpiano.notation.layout
 
+import com.openpiano.domain.model.Clef
 import com.openpiano.domain.model.Hand
 import com.openpiano.domain.model.Measure
 import com.openpiano.domain.model.Score
@@ -30,22 +31,35 @@ object Engraver {
     /** [widthInSpaces] is ignored for [ScoreLayout.SINGLE_LINE]. */
     fun engrave(score: Score, layout: ScoreLayout, widthInSpaces: Float): EngravedScore {
         val measures = score.measures
-        val plans = measures.map(MeasurePlanner::plan)
+        val marks = StaffMarkIndex(StaffMarksResolver.resolve(score))
+        val plans = measures.mapIndexed { i, measure -> MeasurePlanner.plan(measure, marks, measures.getOrNull(i + 1)?.startTick) }
         val limit = widthInSpaces.takeIf { it.isFinite() } ?: 0f
         val builders = ArrayList<SystemBuilder>()
         var first = 0
         while (first < measures.size) {
-            val end = if (layout == ScoreLayout.SINGLE_LINE) measures.size else systemEnd(measures, plans, first, limit)
+            val end = if (layout == ScoreLayout.SINGLE_LINE) measures.size else systemEnd(measures, plans, marks, first, limit)
             val justifyTo = (limit - RIGHT_MARGIN).takeIf { layout == ScoreLayout.WRAPPED && end < measures.size }
-            builders += buildSystem(measures, plans, first, end, justifyTo)
+            builders += buildSystem(measures, plans, marks, first, end, justifyTo)
             first = end
         }
-        addTies(score, builders)
-        return EngravedScore(builders.map { it.build(it.endX + RIGHT_MARGIN) })
+        val headOf = arrayOfNulls<SystemBuilder.Head>(score.notes.size)
+        val systemOf = IntArray(score.notes.size)
+        builders.forEachIndexed { system, builder ->
+            for (head in builder.heads) {
+                headOf[head.noteId] = head
+                systemOf[head.noteId] = system
+            }
+        }
+        addTies(score, builders, headOf, systemOf)
+        addOctaveBrackets(marks.shifts, score.notes, builders, headOf, systemOf)
+        return EngravedScore(builders.map { it.build(it.endX + RIGHT_MARGIN, marks) })
     }
 
-    private fun systemEnd(measures: List<Measure>, plans: List<MeasurePlan>, first: Int, limit: Float): Int {
-        fun widthOf(index: Int) = (prefixFor(measures, index, index == first)?.width ?: 0f) + plans[index].let { it.leadIn + it.stretchableWidth }
+    private fun systemEnd(measures: List<Measure>, plans: List<MeasurePlan>, marks: StaffMarkIndex, first: Int, limit: Float): Int {
+        fun widthOf(index: Int): Float {
+            val prefix = prefixFor(measures, marks, index, index == first)?.width ?: 0f
+            return prefix + plans[index].let { it.leadIn + it.stretchableWidth + it.trailingRoom }
+        }
         var x = STAFF_LEFT + widthOf(first)
         var end = first + 1
         while (end < measures.size && x + widthOf(end) + RIGHT_MARGIN <= limit) {
@@ -56,12 +70,19 @@ object Engraver {
     }
 
     /** Stretches the column spacing so that the system's last barline lands on [justifyTo]; never compresses. */
-    private fun buildSystem(measures: List<Measure>, plans: List<MeasurePlan>, first: Int, end: Int, justifyTo: Float?): SystemBuilder {
-        val prefixes = (first until end).map { prefixFor(measures, it, it == first) }
+    private fun buildSystem(
+        measures: List<Measure>,
+        plans: List<MeasurePlan>,
+        marks: StaffMarkIndex,
+        first: Int,
+        end: Int,
+        justifyTo: Float?,
+    ): SystemBuilder {
+        val prefixes = (first until end).map { prefixFor(measures, marks, it, it == first) }
         val stretch = if (justifyTo == null) {
             1f
         } else {
-            val fixed = prefixes.sumOf { (it?.width ?: 0f).toDouble() } + (first until end).sumOf { plans[it].leadIn.toDouble() }
+            val fixed = prefixes.sumOf { (it?.width ?: 0f).toDouble() } + (first until end).sumOf { (plans[it].leadIn + plans[it].trailingRoom).toDouble() }
             val stretchable = (first until end).sumOf { plans[it].stretchableWidth.toDouble() }
             max(1f, ((justifyTo - STAFF_LEFT - fixed) / stretchable).toFloat())
         }
@@ -85,29 +106,37 @@ object Engraver {
         return builder
     }
 
-    private fun prefixFor(measures: List<Measure>, index: Int, systemStart: Boolean): Prefix? {
+    private fun prefixFor(measures: List<Measure>, marks: StaffMarkIndex, index: Int, systemStart: Boolean): Prefix? {
         val measure = measures[index]
         val previous = measures.getOrNull(index - 1)
         val keyChanged = systemStart || previous?.key != measure.key
         val time = measure.time.takeIf { it != previous?.time }
         val shownFifths = if (keyChanged) measure.key.fifths else 0
-        return if (systemStart || shownFifths != 0 || time != null) Prefix(systemStart, shownFifths, time) else null
+        if (!systemStart && shownFifths == 0 && time == null) return null
+        val clefs = Hand.entries.map { marks.clefAt(it, measure.startTick) }
+        return Prefix(systemStart, clefs, shownFifths, time)
     }
 
     /** Clef, key signature and time signature at the start of a system or after a change. */
-    private class Prefix(val clef: Boolean, val fifths: Int, val time: TimeSignature?) {
+    private class Prefix(
+        val showClefs: Boolean,
+        /** In force at the start of the measure, by Hand.ordinal; also places the key signature. */
+        val clefs: List<Clef>,
+        val fifths: Int,
+        val time: TimeSignature?,
+    ) {
         val width: Float = layout(null, 0f)
 
         /** Draws into [builder] unless it is null; returns the width used. */
         fun layout(builder: SystemBuilder?, x0: Float): Float {
             var x = x0 + PADDING
-            if (clef) {
-                builder?.addClefs(x)
+            if (showClefs) {
+                for (hand in Hand.entries) builder?.addClef(hand, clefs[hand.ordinal], x, small = false)
                 x += CLEF_WIDTH + GAP
             }
             val keyCount = KeyAccidentals.count(fifths)
             if (keyCount > 0) {
-                builder?.addKeySignature(fifths, x)
+                builder?.addKeySignature(fifths, clefs, x)
                 x += keyCount * KEY_ACCIDENTAL_WIDTH + GAP
             }
             if (time != null) {
@@ -131,16 +160,11 @@ object Engraver {
 
     private fun timeSignatureWidth(time: TimeSignature) = max(digitCount(time.beats), digitCount(time.beatType)) * TIME_DIGIT_WIDTH
 
-    private fun SystemBuilder.addClefs(x: Float) {
-        glyph(Smufl.G_CLEF, x, Staff.TREBLE_TOP + 3f, null) // origin on the G line
-        glyph(Smufl.F_CLEF, x, Staff.BASS_TOP + 1f, null) // origin on the F line
-    }
-
-    private fun SystemBuilder.addKeySignature(fifths: Int, x: Float) {
+    private fun SystemBuilder.addKeySignature(fifths: Int, clefs: List<Clef>, x: Float) {
         val accidental = Smufl.accidental(if (fifths > 0) 1 else -1)
         for (hand in Hand.entries) {
             for (i in 0 until KeyAccidentals.count(fifths)) {
-                glyph(accidental, x + i * 1.1f, Staff.y(hand, KeyAccidentals.position(hand, fifths, i)), null)
+                glyph(accidental, x + i * 1.1f, Staff.y(hand, KeyAccidentals.position(clefs[hand.ordinal], fifths, i)), null)
             }
         }
     }
@@ -182,15 +206,7 @@ object Engraver {
     }
 
     /** A tie that crosses a system break is drawn as a partial tie at the end of one system and the start of the next. */
-    private fun addTies(score: Score, builders: List<SystemBuilder>) {
-        val headOf = arrayOfNulls<SystemBuilder.Head>(score.notes.size)
-        val systemOf = IntArray(score.notes.size)
-        builders.forEachIndexed { system, builder ->
-            for (head in builder.heads) {
-                headOf[head.noteId] = head
-                systemOf[head.noteId] = system
-            }
-        }
+    private fun addTies(score: Score, builders: List<SystemBuilder>, headOf: Array<SystemBuilder.Head?>, systemOf: IntArray) {
         val openTies = HashMap<Int, Int>()
         for (note in score.notes) {
             val key = note.hand.ordinal * 128 + note.pitch
@@ -201,8 +217,13 @@ object Engraver {
                 if (from != null && start != null && stop != null) {
                     val hand = note.hand
                     val startSystem = builders[systemOf[from]]
-                    if (systemOf[from] == systemOf[note.id]) {
+                    if (systemOf[from] == systemOf[note.id] && start.y == stop.y) {
                         startSystem.addTie(start.x + TIE_INSET, stop.x - TIE_INSET, start, hand)
+                    } else if (systemOf[from] == systemOf[note.id]) {
+                        // An 8va or clef change between the two writes them at different heights.
+                        val middle = (start.x + stop.x) / 2
+                        startSystem.addTie(start.x + TIE_INSET, middle, start, hand)
+                        startSystem.addTie(middle, stop.x - TIE_INSET, stop, hand)
                     } else {
                         startSystem.addTie(start.x + TIE_INSET, startSystem.endX - TIE_END_INSET, start, hand)
                         val stopSystem = builders[systemOf[note.id]]

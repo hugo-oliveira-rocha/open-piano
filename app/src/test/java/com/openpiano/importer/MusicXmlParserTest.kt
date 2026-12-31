@@ -1,9 +1,14 @@
 package com.openpiano.importer
 
+import com.openpiano.domain.model.Clef
+import com.openpiano.domain.model.ClefChange
 import com.openpiano.domain.model.Hand
 import com.openpiano.domain.model.KeySignature
 import com.openpiano.domain.model.NoteEvent
+import com.openpiano.domain.model.OctaveShift
 import com.openpiano.domain.model.Score
+import com.openpiano.domain.model.Spelling
+import com.openpiano.domain.model.StaffMarks
 import com.openpiano.domain.model.TimeSignature
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
@@ -66,6 +71,29 @@ class MusicXmlParserTest {
     private fun rest(duration: Int) = "<note><rest/><duration>$duration</duration></note>"
 
     private fun backup(duration: Int) = "<backup><duration>$duration</duration></backup>"
+
+    private fun clef(sign: String, number: Int? = null): String {
+        val numbered = if (number != null) """ number="$number"""" else ""
+        return "<clef$numbered><sign>$sign</sign></clef>"
+    }
+
+    private fun clefs(vararg clefs: String) = "<attributes>${clefs.joinToString("")}</attributes>"
+
+    private fun shift(type: String, number: Int? = null, size: Int? = null, staff: Int? = null, offset: Int? = null) =
+        buildString {
+            append("""<direction><direction-type><octave-shift type="$type"""")
+            if (number != null) append(""" number="$number"""")
+            if (size != null) append(""" size="$size"""")
+            append("/></direction-type>")
+            if (offset != null) append("<offset>$offset</offset>")
+            if (staff != null) append("<staff>$staff</staff>")
+            append("</direction>")
+        }
+
+    /** A 4/4 measure of two staves with a quarter note per division. */
+    private fun opening(content: String) = measure(1, attributes(divisions = 1, time = "4/4", staves = 2) + content)
+
+    private fun quarters(count: Int, staff: Int = 1) = note("C", 5, 1, staff = staff).repeat(count)
 
     private fun parse(input: InputStream, title: String = "Fallback") = MusicXmlParser.parse(input, title)
 
@@ -339,5 +367,151 @@ class MusicXmlParserTest {
         assertEquals("Work", parse(partwise("<work><work-title>Work</work-title></work><movement-title>Move</movement-title>$body")).title)
         assertEquals("Move", parse(partwise("<movement-title>Move</movement-title>$body")).title)
         assertEquals("Fallback", parse(partwise(body)).title)
+    }
+
+    @Test
+    fun scoreWithoutMarks_hasEmptyStaffMarks() {
+        val score = singlePart(measure(1, attributes(divisions = 1) + note("C", 4, 4)))
+
+        assertEquals(StaffMarks(emptyList(), emptyList()), score.staffMarks)
+    }
+
+    @Test
+    fun clefs_areReadPerStaff() {
+        val score = singlePart(
+            opening(clefs(clef("G", 1), clef("G", 2)) + quarters(4) + backup(4) + quarters(4, staff = 2)),
+            measure(2, clefs(clef("F", 2)) + quarters(4)),
+        )
+
+        assertEquals(
+            listOf(
+                ClefChange(0, Hand.RIGHT, Clef.TREBLE),
+                ClefChange(0, Hand.LEFT, Clef.TREBLE),
+                ClefChange(1920, Hand.LEFT, Clef.BASS),
+            ),
+            score.staffMarks?.clefs,
+        )
+    }
+
+    @Test
+    fun clefInTheMiddleOfAMeasure_startsAtTheCursor() {
+        val score = singlePart(opening(quarters(2) + clefs(clef("F", 1)) + quarters(2)))
+
+        assertEquals(listOf(ClefChange(960, Hand.RIGHT, Clef.BASS)), score.staffMarks?.clefs)
+    }
+
+    @Test
+    fun clefWithoutNumberIsTheFirstStaff_andUnsupportedSignsAreIgnored() {
+        val score = singlePart(
+            opening(clefs(clef("F")) + quarters(2) + clefs(clef("C", 1), clef("percussion", 2)) + quarters(2)),
+        )
+
+        assertEquals(listOf(ClefChange(0, Hand.RIGHT, Clef.BASS)), score.staffMarks?.clefs)
+    }
+
+    @Test
+    fun redundantClefsAreDropped_andTheLastAtATickWins() {
+        val score = singlePart(
+            opening(
+                quarters(1) + clefs(clef("G", 1)) + quarters(1) + clefs(clef("G", 1), clef("F", 1)) + quarters(1) +
+                    clefs(clef("F", 1)) + quarters(1),
+            ),
+        )
+
+        assertEquals(listOf(ClefChange(960, Hand.RIGHT, Clef.BASS)), score.staffMarks?.clefs)
+    }
+
+    @Test
+    fun twoParts_mergeTheirMarks() {
+        val start = attributes(divisions = 1, time = "4/4")
+        val score = parse(
+            partwise(
+                part("P1", measure(1, start + clefs(clef("G")) + shift("down") + quarters(4) + shift("stop"))) +
+                    part("P2", measure(1, start + quarters(2) + clefs(clef("G")) + shift("up") + quarters(2))),
+            ),
+        )
+
+        assertEquals(
+            listOf(ClefChange(0, Hand.RIGHT, Clef.TREBLE), ClefChange(960, Hand.LEFT, Clef.TREBLE)),
+            score.staffMarks?.clefs,
+        )
+        assertEquals(
+            listOf(OctaveShift(0, 1920, Hand.RIGHT, 1), OctaveShift(960, 1920, Hand.LEFT, -1)),
+            score.staffMarks?.octaveShifts,
+        )
+    }
+
+    @Test
+    fun octaveShiftDown_isAnOttavaThatLeavesPitchesSounding() {
+        val score = singlePart(opening(quarters(1) + shift("down", size = 8) + quarters(2) + shift("stop") + quarters(1)))
+
+        assertEquals(listOf(OctaveShift(480, 1440, Hand.RIGHT, 1)), score.staffMarks?.octaveShifts)
+        assertEquals(List(4) { 72 }, score.notes.map { it.pitch })
+        assertEquals(List(4) { Spelling(0, 0, 5) }, score.notes.map { it.spelling })
+    }
+
+    @Test
+    fun octaveShiftUpAndSizeFifteen_giveTheOtherDirectionAndTwoOctaves() {
+        val score = singlePart(
+            opening(
+                shift("up", staff = 2) + quarters(2, staff = 2) + shift("stop", staff = 2) +
+                    shift("down", size = 15, staff = 2) + quarters(2, staff = 2) + shift("stop", staff = 2),
+            ),
+        )
+
+        assertEquals(
+            listOf(OctaveShift(0, 960, Hand.LEFT, -1), OctaveShift(960, 1920, Hand.LEFT, 2)),
+            score.staffMarks?.octaveShifts,
+        )
+    }
+
+    @Test
+    fun stops_areMatchedByNumberAcrossStaves() {
+        val score = singlePart(
+            opening(
+                shift("down", number = 1, staff = 1) + shift("up", number = 2, staff = 2) + quarters(1) +
+                    // Without <staff> the number alone tells which shift ends.
+                    shift("stop", number = 2) + quarters(2) + shift("stop", number = 1, staff = 1) + quarters(1),
+            ),
+        )
+
+        assertEquals(
+            listOf(OctaveShift(0, 1440, Hand.RIGHT, 1), OctaveShift(0, 480, Hand.LEFT, -1)),
+            score.staffMarks?.octaveShifts,
+        )
+    }
+
+    @Test
+    fun directionOffset_movesTheShift() {
+        val score = singlePart(
+            opening(shift("down", offset = 1) + quarters(4) + shift("stop", offset = -1)),
+        )
+
+        assertEquals(listOf(OctaveShift(480, 1440, Hand.RIGHT, 1)), score.staffMarks?.octaveShifts)
+    }
+
+    @Test
+    fun unclosedShift_endsWithTheScore() {
+        val score = singlePart(
+            opening(quarters(2) + shift("down") + quarters(2)),
+            measure(2, quarters(4)),
+        )
+
+        assertEquals(listOf(OctaveShift(960, 3840, Hand.RIGHT, 1)), score.staffMarks?.octaveShifts)
+    }
+
+    @Test
+    fun restartedShiftClosesThePreviousOne_andEmptySpansAreDropped() {
+        val score = singlePart(
+            opening(
+                shift("down") + quarters(2) + shift("down", size = 15) + quarters(1) + shift("stop") +
+                    shift("up") + shift("stop") + quarters(1),
+            ),
+        )
+
+        assertEquals(
+            listOf(OctaveShift(0, 960, Hand.RIGHT, 1), OctaveShift(960, 1440, Hand.RIGHT, 2)),
+            score.staffMarks?.octaveShifts,
+        )
     }
 }

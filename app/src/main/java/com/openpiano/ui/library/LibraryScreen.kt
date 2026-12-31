@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Piano
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -47,7 +48,6 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -71,6 +71,7 @@ import com.openpiano.data.PieceFormat
 import com.openpiano.midi.MidiConnection
 import com.openpiano.midi.MidiPortRef
 import com.openpiano.midi.MidiPorts
+import com.openpiano.ui.common.HeaderCard
 import com.openpiano.ui.devices.DeviceConfirmationDialog
 import com.openpiano.ui.theme.OpenPianoTheme
 
@@ -190,16 +191,12 @@ private fun LibraryContent(
     Scaffold(
         modifier = modifier,
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(stringResource(R.string.app_name))
-                        connection?.let {
-                            Text(
-                                stringResource(R.string.library_connected_to, it.input.deviceName),
-                                style = MaterialTheme.typography.labelSmall,
-                            )
-                        }
+            HeaderCard(
+                title = stringResource(R.string.app_name),
+                subtitle = connection?.let { stringResource(R.string.library_connected_to, it.input.deviceName) },
+                navigationIcon = {
+                    IconButton(onClick = onDevicesClick) {
+                        Icon(Icons.Default.Piano, contentDescription = stringResource(R.string.library_devices))
                     }
                 },
                 actions = {
@@ -208,9 +205,6 @@ private fun LibraryContent(
                             Icon(Icons.Default.Search, contentDescription = stringResource(R.string.library_search))
                         }
                         SortMenu(loaded.sort, onSortChange)
-                    }
-                    IconButton(onClick = onDevicesClick) {
-                        Icon(Icons.Default.Piano, contentDescription = stringResource(R.string.library_devices))
                     }
                 },
             )
@@ -223,6 +217,9 @@ private fun LibraryContent(
                     onClick = onImportClick,
                     icon = { Icon(Icons.Default.Add, contentDescription = null) },
                     text = { Text(stringResource(R.string.library_import)) },
+                    // The default, the primary container, is all but the colour of the background.
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
                 )
             }
         },
@@ -361,7 +358,8 @@ private fun PieceCard(
     modifier: Modifier = Modifier,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
-    Card(onClick = onClick, modifier = modifier) {
+    val colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    Card(onClick = onClick, modifier = modifier, colors = colors) {
         PieceArtwork(rememberStoredIcon(piece.iconPath), seed = piece.title, Modifier.fillMaxWidth().aspectRatio(1f))
         Row(Modifier.padding(start = 12.dp, top = 4.dp, bottom = 8.dp)) {
             Column(Modifier.weight(1f).padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

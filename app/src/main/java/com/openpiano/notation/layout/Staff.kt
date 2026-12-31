@@ -1,8 +1,8 @@
 package com.openpiano.notation.layout
 
+import com.openpiano.domain.model.Clef
 import com.openpiano.domain.model.Hand
 import com.openpiano.domain.model.KeySignature
-import com.openpiano.domain.model.NoteEvent
 import com.openpiano.domain.model.Spelling
 import kotlin.math.abs
 
@@ -25,10 +25,8 @@ internal object Staff {
 
     fun y(hand: Hand, position: Int): Float = y(hand, position.toFloat())
 
-    fun position(spelling: Spelling, hand: Hand): Int =
-        spelling.octave * 7 + spelling.step - if (hand == Hand.RIGHT) TREBLE_BOTTOM_LINE else BASS_BOTTOM_LINE
-
-    fun position(note: NoteEvent): Int = position(note.spelling, note.hand)
+    fun position(spelling: Spelling, clef: Clef): Int =
+        spelling.octave * 7 + spelling.step - if (clef == Clef.TREBLE) TREBLE_BOTTOM_LINE else BASS_BOTTOM_LINE
 }
 
 internal object KeyAccidentals {
@@ -47,8 +45,8 @@ internal object KeyAccidentals {
     /** Number of accidentals drawn for [fifths]. */
     fun count(fifths: Int): Int = abs(fifths).coerceAtMost(7)
 
-    fun position(hand: Hand, fifths: Int, index: Int): Int {
+    fun position(clef: Clef, fifths: Int, index: Int): Int {
         val trebleTable = if (fifths > 0) TREBLE_SHARP_POSITIONS else TREBLE_FLAT_POSITIONS
-        return trebleTable[index] - if (hand == Hand.RIGHT) 0 else BASS_OFFSET
+        return trebleTable[index] - if (clef == Clef.TREBLE) 0 else BASS_OFFSET
     }
 }

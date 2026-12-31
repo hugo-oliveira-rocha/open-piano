@@ -1,5 +1,6 @@
 package com.openpiano.notation.layout
 
+import com.openpiano.domain.model.Clef
 import com.openpiano.domain.model.Hand
 
 internal const val LEDGER_THICKNESS = 0.16f
@@ -25,11 +26,18 @@ internal fun SystemBuilder.addMeasure(plan: MeasurePlan, contentStart: Float, xs
         val y = Staff.y(rest.hand, Staff.MIDDLE_POSITION + rest.shift)
         glyph(Smufl.rest(rest.value), xs[plan.columnIndex(rest.tick)] - Metrics.REST_WIDTH / 2, y, rest.hand)
     }
+    for (mark in plan.clefMarks) addClef(mark.hand, mark.clef, xs[mark.column] - mark.offset, small = true)
     for (hand in plan.measureRestHands) {
-        val centre = (contentStart + xs.last()) / 2
+        val centre = (contentStart + xs.last() - plan.trailingRoom) / 2
         glyph(Smufl.rest(0), centre - Metrics.REST_WIDTH / 2, Staff.top(hand) + MEASURE_REST_OFFSET, hand)
     }
     addMeasureMap(measure.startTick, measure.startTick + measure.lengthTicks, plan.columnTicks, xs, contentStart)
+}
+
+/** Clefs have their origin on the line they name: G on the second from the bottom, F on the fourth. */
+internal fun SystemBuilder.addClef(hand: Hand, clef: Clef, x: Float, small: Boolean) {
+    val line = if (clef == Clef.TREBLE) 3f else 1f
+    glyph(Smufl.clef(clef, small), x, Staff.top(hand) + line, null)
 }
 
 private fun stemX(chord: ChordPlan, x: Float): Float {

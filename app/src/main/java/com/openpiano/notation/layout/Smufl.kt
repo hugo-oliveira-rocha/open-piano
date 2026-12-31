@@ -1,10 +1,18 @@
 package com.openpiano.notation.layout
 
+import com.openpiano.domain.model.Clef
+
 /** SMuFL (Bravura) code points used by the engraver, written as escapes because they are invisible in editors. */
 internal object Smufl {
     const val BRACE = '\uE000' // brace
     const val G_CLEF = '\uE050' // gClef
     const val F_CLEF = '\uE062' // fClef
+    private const val G_CLEF_CHANGE = '\uE07A' // gClefChange
+    private const val F_CLEF_CHANGE = '\uE07C' // fClefChange
+    private const val OTTAVA_ALTA = '\uE511' // ottavaAlta, 8va
+    private const val OTTAVA_BASSA = '\uE51C' // ottavaBassaVb, 8vb
+    private const val QUINDICESIMA_ALTA = '\uE515' // quindicesimaAlta, 15ma
+    private const val QUINDICESIMA_BASSA = '\uE51D' // quindicesimaBassaMb, 15mb
     const val AUGMENTATION_DOT = '\uE1E7' // augmentationDot
     private const val TIME_SIG_0 = '\uE080' // timeSig0
     private const val TUPLET_0 = '\uE880' // tuplet0
@@ -18,6 +26,54 @@ internal object Smufl {
     private const val ACCIDENTAL_SHARP = '\uE262' // accidentalSharp
     private const val ACCIDENTAL_DOUBLE_SHARP = '\uE263' // accidentalDoubleSharp
     private const val REST_WHOLE = '\uE4E3' // restWhole; half to 32nd follow
+
+    /** [small] is the size of a clef that changes during the piece. */
+    fun clef(clef: Clef, small: Boolean): Char = when (clef) {
+        Clef.TREBLE -> if (small) G_CLEF_CHANGE else G_CLEF
+        Clef.BASS -> if (small) F_CLEF_CHANGE else F_CLEF
+    }
+
+    /** Advance width of a small clef, in staff spaces. */
+    fun clefChangeWidth(clef: Clef): Float = if (clef == Clef.TREBLE) 1.76f else 1.85f
+
+    fun ottava(octaves: Int): Char = when {
+        octaves >= 2 -> QUINDICESIMA_ALTA
+        octaves > 0 -> OTTAVA_ALTA
+        octaves == -1 -> OTTAVA_BASSA
+        else -> QUINDICESIMA_BASSA
+    }
+
+    /** Advance width of [ottava], in staff spaces. */
+    fun ottavaWidth(octaves: Int): Float = when {
+        octaves >= 2 -> 5.26f
+        octaves > 0 -> 3.54f
+        octaves == -1 -> 3.18f
+        else -> 4.92f
+    }
+
+    /** How far the ink of [char] reaches right of its origin at full size, rounded up. */
+    fun inkWidth(char: Char): Float = when (char) {
+        OTTAVA_ALTA, OTTAVA_BASSA, QUINDICESIMA_ALTA, QUINDICESIMA_BASSA -> 5.3f
+        else -> 1.7f
+    }
+
+    /** How far the ink of [char] reaches above its origin at full size, rounded up; for keeping brackets clear. */
+    fun inkAbove(char: Char): Float = when (char) {
+        ACCIDENTAL_FLAT, ACCIDENTAL_DOUBLE_FLAT -> 1.76f
+        ACCIDENTAL_SHARP, ACCIDENTAL_NATURAL -> 1.4f
+        ACCIDENTAL_DOUBLE_SHARP, AUGMENTATION_DOT, NOTEHEAD_WHOLE, NOTEHEAD_HALF, NOTEHEAD_BLACK -> 0.55f
+        in TUPLET_0..TUPLET_0 + 9 -> 1.5f
+        OTTAVA_ALTA, OTTAVA_BASSA, QUINDICESIMA_ALTA, QUINDICESIMA_BASSA -> 1.85f
+        else -> 1.5f // rests, flags and signatures
+    }
+
+    fun inkBelow(char: Char): Float = when (char) {
+        ACCIDENTAL_FLAT, ACCIDENTAL_DOUBLE_FLAT -> 0.7f
+        ACCIDENTAL_SHARP, ACCIDENTAL_NATURAL -> 1.4f
+        ACCIDENTAL_DOUBLE_SHARP, AUGMENTATION_DOT, NOTEHEAD_WHOLE, NOTEHEAD_HALF, NOTEHEAD_BLACK -> 0.55f
+        in TUPLET_0..TUPLET_0 + 9, OTTAVA_ALTA, OTTAVA_BASSA, QUINDICESIMA_ALTA, QUINDICESIMA_BASSA -> 0.05f
+        else -> 1.5f
+    }
 
     fun timeSigDigit(digit: Int): Char = TIME_SIG_0 + digit
 

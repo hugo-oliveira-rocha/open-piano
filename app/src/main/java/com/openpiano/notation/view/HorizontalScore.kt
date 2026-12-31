@@ -31,9 +31,9 @@ private const val CURSOR_ANCHOR = 0.3f
 /**
  * Largest scale of the ribbon. The staff is scaled to the viewport height, which on a portrait phone would be
  * far too large (about one beat on screen), so this keeps it at a comfortable reading size, a little above the
- * 8 dp default of the wrapped modes; the ribbon is centred vertically in the spare height.
+ * 5.5 dp default of the wrapped modes; the ribbon is centred vertically in the spare height.
  */
-private const val MAX_DP_PER_SPACE = 11f
+private const val MAX_DP_PER_SPACE = 7.5f
 
 /**
  * The whole piece as one ribbon scaled to the viewport height. The scroll position is kept in staff spaces so

@@ -1,15 +1,20 @@
 package com.openpiano.importer
 
+import com.openpiano.domain.model.Clef
+import com.openpiano.domain.model.ClefChange
 import com.openpiano.domain.model.Hand
 import com.openpiano.domain.model.KeySignature
 import com.openpiano.domain.model.Measure
 import com.openpiano.domain.model.NoteEvent
+import com.openpiano.domain.model.OctaveShift
 import com.openpiano.domain.model.PPQ
 import com.openpiano.domain.model.Score
 import com.openpiano.domain.model.Spelling
+import com.openpiano.domain.model.StaffMarks
 import com.openpiano.domain.model.TempoChange
 import com.openpiano.domain.model.TempoMap
 import com.openpiano.domain.model.TimeSignature
+import com.openpiano.domain.model.defaultClef
 import org.w3c.dom.Document
 import org.w3c.dom.Element
 import org.xml.sax.InputSource
@@ -53,19 +58,56 @@ object MusicXmlParser {
         val notes = (primary.notes + secondary?.notes.orEmpty())
             .sortedWith(compareBy({ it.startTick }, { it.pitch }))
             .mapIndexed { id, note -> note.copy(id = id) }
+        val measures = primary.measures.withNotes(notes)
+        val scoreEnd = measures.last().let { it.startTick + it.lengthTicks }
         return Score(
             title = title(root, fallbackTitle),
-            measures = primary.measures.withNotes(notes),
+            measures = measures,
             tempoMap = TempoMap(primary.tempos),
+            staffMarks = StaffMarks(
+                clefs = clefChanges(primary.clefs + secondary?.clefs.orEmpty()),
+                octaveShifts = disjointShifts(primary.shifts + secondary?.shifts.orEmpty(), scoreEnd),
+            ),
         )
     }
+
+    /** Drops clefs that change nothing; of several at one tick the last written wins. */
+    private fun clefChanges(clefs: List<ClefChange>): List<ClefChange> =
+        clefs.groupBy { it.hand }.flatMap { (hand, changes) ->
+            var inForce = hand.defaultClef
+            changes.associateBy { it.tick }.values.sortedBy { it.tick }.filter { change ->
+                // A clef at the very start is the staff's clef rather than a change, so it is always kept.
+                val keep = change.tick == 0 || change.clef != inForce
+                inForce = change.clef
+                keep
+            }
+        }.sortedWith(compareBy({ it.tick }, { it.hand }))
+
+    /** Cuts each shift off where the next one of its hand starts or the score ends, and drops empty spans. */
+    private fun disjointShifts(shifts: List<OctaveShift>, scoreEnd: Int): List<OctaveShift> =
+        shifts.groupBy { it.hand }.values.flatMap { ofHand ->
+            val sorted = ofHand.sortedBy { it.startTick }
+            sorted.mapIndexed { i, shift ->
+                val nextStart = sorted.getOrNull(i + 1)?.startTick ?: scoreEnd
+                shift.copy(endTick = minOf(shift.endTick, nextStart, scoreEnd))
+            }.filter { it.startTick < it.endTick }
+        }.sortedWith(compareBy({ it.startTick }, { it.hand }))
 
     private fun title(root: Element, fallbackTitle: String): String =
         listOfNotNull(root.child("work")?.childText("work-title"), root.childText("movement-title"))
             .firstOrNull { it.isNotBlank() } ?: fallbackTitle
 }
 
-private class ParsedPart(val measures: List<Measure>, val notes: List<NoteEvent>, val tempos: List<TempoChange>)
+private class ParsedPart(
+    val measures: List<Measure>,
+    val notes: List<NoteEvent>,
+    val tempos: List<TempoChange>,
+    val clefs: List<ClefChange>,
+    val shifts: List<OctaveShift>,
+)
+
+/** An `<octave-shift>` that has started and not yet stopped. */
+private data class ShiftId(val number: Int, val hand: Hand)
 
 /** Walks one `<part>`; [hand] is used for every note unless [splitStaves] maps staff 1 / 2 to RIGHT / LEFT. */
 private class PartParser(
@@ -76,6 +118,11 @@ private class PartParser(
     private val measures = mutableListOf<Measure>()
     private val notes = mutableListOf<NoteEvent>()
     private val tempos = mutableListOf<TempoChange>()
+    private val clefs = mutableListOf<ClefChange>()
+    private val shifts = mutableListOf<OctaveShift>()
+
+    /** Open shifts, each holding its span with a still unknown end. */
+    private val openShifts = mutableMapOf<ShiftId, OctaveShift>()
 
     // MusicXML requires <divisions> before the first note; 1 only guards against dividing by zero in broken files.
     private var divisions = 1
@@ -95,7 +142,9 @@ private class PartParser(
             measures += measure
             measureStart += measure.lengthTicks
         }
-        return ParsedPart(measures, notes, tempos)
+        // Shifts that never stop run to the end of the score.
+        shifts += openShifts.values
+        return ParsedPart(measures, notes, tempos, clefs, shifts)
     }
 
     private fun readMeasure(element: Element, index: Int, startTick: Int): Measure {
@@ -112,7 +161,7 @@ private class PartParser(
                     cursor += child.requireInt("duration")
                     reach(cursor)
                 }
-                "direction" -> child.child("sound")?.let(::readSound)
+                "direction" -> readDirection(child)
                 "sound" -> readSound(child)
             }
         }
@@ -137,6 +186,52 @@ private class PartParser(
             val beatType = element.childText("beat-type")?.toIntOrNull()?.takeIf { it > 0 }
             if (beats != null && beatType != null) time = TimeSignature(beats, beatType)
         }
+        attributes.children("clef").forEach(::readClef)
+    }
+
+    /** Only G and F clefs are drawn; any other sign leaves the clef in force. */
+    private fun readClef(element: Element) {
+        val clef = when (element.childText("sign")) {
+            "G" -> Clef.TREBLE
+            "F" -> Clef.BASS
+            else -> return
+        }
+        val staff = element.getAttribute("number").toIntOrNull() ?: 1
+        clefs += ClefChange(tickAt(cursor), handFor(staff), clef)
+    }
+
+    private fun readDirection(direction: Element) {
+        direction.child("sound")?.let(::readSound)
+        val offset = direction.childText("offset")?.toDoubleOrNull()?.roundToInt() ?: 0
+        val tick = tickAt(cursor + offset).coerceAtLeast(0)
+        direction.children("direction-type")
+            .flatMap { it.children("octave-shift") }
+            .forEach { readOctaveShift(it, tick, direction.intChild("staff")) }
+    }
+
+    /** `down` means the notes are written below their sounding pitch (8va), `up` above it (8vb). */
+    private fun readOctaveShift(element: Element, tick: Int, staff: Int?) {
+        val number = element.getAttribute("number").toIntOrNull() ?: 1
+        val octaves = if (element.getAttribute("size") == "15") 2 else 1
+        val id = ShiftId(number, handFor(staff ?: 1))
+        fun start(signedOctaves: Int) {
+            close(id, tick)
+            openShifts[id] = OctaveShift(tick, Int.MAX_VALUE, id.hand, signedOctaves)
+        }
+        when (element.getAttribute("type")) {
+            "down" -> start(octaves)
+            "up" -> start(-octaves)
+            "stop" -> {
+                // Some exporters omit or misplace <staff> on the stop; the number then identifies the shift.
+                val stopped = id.takeIf { staff != null && it in openShifts }
+                    ?: openShifts.keys.filter { it.number == number }.minByOrNull { it.hand }
+                stopped?.let { close(it, tick) }
+            }
+        }
+    }
+
+    private fun close(id: ShiftId, tick: Int) {
+        openShifts.remove(id)?.let { shifts += it.copy(endTick = tick) }
     }
 
     private fun readSound(sound: Element) {

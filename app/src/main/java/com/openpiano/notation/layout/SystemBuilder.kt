@@ -59,6 +59,45 @@ internal class SystemBuilder(private val firstMeasure: Int) {
         heads += Head(noteId, x, y, stemUp)
     }
 
+    /** Highest point of what [hand]'s staff carries between [left] and [right], at least its top line. */
+    fun inkTop(hand: Hand, left: Float, right: Float): Float {
+        var top = Staff.top(hand)
+        forEachGlyphOf(hand, left, right) { top = minOf(top, it.y - Smufl.inkAbove(it.char) * it.scale) }
+        for (line in lines) {
+            if (line.hand == hand.ordinal && line.x1 <= right && line.x2 >= left) {
+                top = minOf(top, minOf(line.y1, line.y2) - line.thickness / 2)
+            }
+        }
+        for (tie in ties) {
+            if (tie.hand == hand.ordinal && tie.x1 <= right && tie.x2 >= left) top = minOf(top, tie.y + tie.bulge)
+        }
+        return top
+    }
+
+    /** Lowest point of what [hand]'s staff carries between [left] and [right], at least its bottom line. */
+    fun inkBottom(hand: Hand, left: Float, right: Float): Float {
+        var bottom = Staff.top(hand) + 4f
+        forEachGlyphOf(hand, left, right) { bottom = maxOf(bottom, it.y + Smufl.inkBelow(it.char) * it.scale) }
+        for (line in lines) {
+            if (line.hand == hand.ordinal && line.x1 <= right && line.x2 >= left) {
+                bottom = maxOf(bottom, maxOf(line.y1, line.y2) + line.thickness / 2)
+            }
+        }
+        for (tie in ties) {
+            if (tie.hand == hand.ordinal && tie.x1 <= right && tie.x2 >= left) bottom = maxOf(bottom, tie.y + tie.bulge)
+        }
+        return bottom
+    }
+
+    /** Glyphs of [hand], and those of no hand, such as signatures and the measure number, that sit at its staff. */
+    private inline fun forEachGlyphOf(hand: Hand, left: Float, right: Float, action: (GlyphItem) -> Unit) {
+        val staffTop = Staff.top(hand)
+        for (glyph in glyphs) {
+            val ofStaff = glyph.hand == hand.ordinal || (glyph.hand < 0 && glyph.y >= staffTop - 2f && glyph.y <= staffTop + 4f)
+            if (ofStaff && glyph.x <= right && glyph.x + Smufl.inkWidth(glyph.char) >= left) action(glyph)
+        }
+    }
+
     fun startAt(x: Float) {
         measureX += x
     }
@@ -84,7 +123,7 @@ internal class SystemBuilder(private val firstMeasure: Int) {
         this.endTick = endTick
     }
 
-    fun build(width: Float): EngravedSystem {
+    fun build(width: Float, marks: StaffMarkIndex): EngravedSystem {
         val top = minOf(minY, -HANDLE_ROOM)
         val bottom = maxOf(maxY, Staff.BOTTOM) + BOTTOM_MARGIN
         val shift = -top
@@ -130,10 +169,12 @@ internal class SystemBuilder(private val firstMeasure: Int) {
             noteY = FloatArray(sortedHeads.size) { sortedHeads[it].y + shift },
             pointTicks = (pointTicks + endTick).toIntArray(),
             pointX = (pointX + measureX.last()).toFloatArray(),
+            marks = marks,
         )
     }
 
-    private fun includeY(y: Float) {
+    /** Makes the system tall enough to hold [y]. */
+    fun includeY(y: Float) {
         minY = minOf(minY, y)
         maxY = maxOf(maxY, y)
     }

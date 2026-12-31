@@ -217,7 +217,8 @@ internal class ScorePainter(typeface: Typeface) {
         for (press in presses) {
             if (press.tick < system.startTick || press.tick >= system.endTick) continue
             val top = if (press.hand == Hand.RIGHT) system.trebleTop else system.bassTop
-            val y = (top + 4f - press.position / 2f) * px
+            val position = system.staffPosition(press.hand, press.spelling, press.tick.toInt())
+            val y = (top + 4f - position / 2f) * px
             val headLeft = system.xAtTick(press.tick) - width / 2
             drawGlyph(canvas, Smufl.notehead(BLACK_NOTEHEAD_VALUE), headLeft * px, y)
             press.accidental?.let {
@@ -225,10 +226,10 @@ internal class ScorePainter(typeface: Typeface) {
             }
             val ledgerLeft = (headLeft - LEDGER_OVERHANG) * px
             val ledgerRight = (headLeft + width + LEDGER_OVERHANG) * px
-            for (position in FIRST_LEDGER_BELOW downTo press.position step 2) {
+            for (position in FIRST_LEDGER_BELOW downTo position step 2) {
                 drawLedger(canvas, top, position, px, ledgerLeft, ledgerRight)
             }
-            for (position in FIRST_LEDGER_ABOVE..press.position step 2) {
+            for (position in FIRST_LEDGER_ABOVE..position step 2) {
                 drawLedger(canvas, top, position, px, ledgerLeft, ledgerRight)
             }
         }

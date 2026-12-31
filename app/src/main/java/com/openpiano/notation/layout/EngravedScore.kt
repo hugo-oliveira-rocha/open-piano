@@ -1,5 +1,8 @@
 package com.openpiano.notation.layout
 
+import com.openpiano.domain.model.Hand
+import com.openpiano.domain.model.Spelling
+
 enum class ScoreLayout { WRAPPED, SINGLE_LINE }
 
 /** Constants shared between the engraver output and the renderer. All lengths are in staff spaces. */
@@ -8,7 +11,7 @@ object NotationMetrics {
     const val GLYPH_FONT_SIZE = 4f
 
     /** Upper bound of the horizontal extent of any glyph, used to cull glyphs that start left of the clip. */
-    const val MAX_GLYPH_WIDTH = 3f
+    const val MAX_GLYPH_WIDTH = 5.5f // the 15ma label
     const val STAFF_LINE_THICKNESS = 0.13f
     const val TIE_THICKNESS = 0.22f
     const val STAFF_LINE_COUNT = 5
@@ -89,6 +92,7 @@ class EngravedSystem internal constructor(
     /** Strictly increasing from [startTick] to [endTick]; the tick-to-x mapping interpolates between these points. */
     private val pointTicks: IntArray,
     private val pointX: FloatArray,
+    private val marks: StaffMarkIndex,
 ) {
     val measureCount: Int get() = endMeasure - firstMeasure
     val staffLeft: Float get() = measureX[0]
@@ -107,6 +111,9 @@ class EngravedSystem internal constructor(
         val fraction = ((t - pointTicks[next - 1]) / (pointTicks[next] - pointTicks[next - 1])).toFloat()
         return pointX[next - 1] + fraction * (pointX[next] - pointX[next - 1])
     }
+
+    /** Where [spelling] is written at [tick] on the staff of [hand], under the clef and 8va in force; see [Staff]. */
+    internal fun staffPosition(hand: Hand, spelling: Spelling, tick: Int): Int = marks.position(hand, spelling, tick)
 
     /** Absolute index of the measure under [x], clamped to this system's measures. */
     fun measureAtX(x: Float): Int =

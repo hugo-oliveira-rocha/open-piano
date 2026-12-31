@@ -106,7 +106,7 @@
     <string name="hands_both">Both hands</string>
     <string name="transport_next_step">Next step</string>
     <string name="transport_auto_advance">Auto-advance</string>
-    <string name="learn_banner_step">%1$s · %2$s · %3$d%% · %4$d BPM</string>
+    <string name="learn_banner_step">%1$s · %2$s · %3$d%% · %4$d&#160;BPM</string>
     <string name="learn_pass_threshold">Pass with %1$d%% accuracy</string>
     <string name="feedback_last_pass_need">Last %1$d%% · need %2$d%%</string>
     <string name="message_passed_next">Passed — next: %1$s · %2$s · %3$d%%</string>

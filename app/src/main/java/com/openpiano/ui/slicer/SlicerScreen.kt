@@ -7,10 +7,14 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -37,7 +41,6 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,6 +49,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
@@ -62,6 +66,8 @@ import com.openpiano.notation.view.ScoreView
 import com.openpiano.notation.view.ScoreViewMode
 import com.openpiano.session.MAX_BPM
 import com.openpiano.session.MIN_BPM
+import com.openpiano.ui.common.HeaderCard
+import com.openpiano.ui.common.scoreCard
 import com.openpiano.ui.learn.labelRes
 import com.openpiano.ui.theme.OpenPianoTheme
 import kotlin.math.roundToInt
@@ -122,9 +128,11 @@ fun SlicerScreen(viewModel: SlicerViewModel, onBack: () -> Unit, modifier: Modif
 private fun SlicerContent(uiState: SlicerUiState, actions: SlicerActions, modifier: Modifier = Modifier) {
     Scaffold(
         modifier = modifier,
+        // The default insets leave a cutout out, which the score card must keep clear of in landscape.
+        contentWindowInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout),
         topBar = {
-            TopAppBar(
-                title = { Text((uiState as? SlicerUiState.Ready)?.score?.title.orEmpty()) },
+            HeaderCard(
+                title = (uiState as? SlicerUiState.Ready)?.score?.title.orEmpty(),
                 navigationIcon = {
                     IconButton(onClick = actions.onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.session_back))
@@ -182,7 +190,7 @@ private fun ScorePane(state: SlicerUiState.Ready, actions: SlicerActions, modifi
         // Selecting notes is off here, so the handles of the measure loop are the only source of changes.
         onLoopChange = { actions.onSelectionChange((it as LoopRange.Measures).measures) },
         onMeasureTap = actions.onMeasureTap,
-        modifier = modifier,
+        modifier = modifier.scoreCard(),
     )
 }
 
@@ -319,7 +327,8 @@ private fun SectionItem(
     trailing: (@Composable () -> Unit)? = null,
 ) {
     ListItem(
-        modifier = modifier,
+        // Rounded like the other cards on the background; clipped first, so that a press stays inside too.
+        modifier = Modifier.clip(MaterialTheme.shapes.medium).then(modifier),
         headlineContent = { Text(section.label) },
         supportingContent = {
             Text(

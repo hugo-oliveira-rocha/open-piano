@@ -21,6 +21,7 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -29,7 +30,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -47,6 +47,7 @@ import com.openpiano.domain.model.HandSelection
 import com.openpiano.domain.model.LearnStep
 import com.openpiano.domain.model.Section
 import com.openpiano.domain.model.SectionKind
+import com.openpiano.ui.common.HeaderCard
 import com.openpiano.ui.theme.OpenPianoTheme
 import kotlin.math.roundToInt
 
@@ -78,8 +79,8 @@ private fun LearnPathContent(
     Scaffold(
         modifier = modifier,
         topBar = {
-            TopAppBar(
-                title = { Text((uiState as? LearnUiState.Loaded)?.title.orEmpty()) },
+            HeaderCard(
+                title = (uiState as? LearnUiState.Loaded)?.title.orEmpty(),
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.session_back))
@@ -157,7 +158,7 @@ private fun Summary(path: List<SectionSteps>, next: PathPosition?, onStepClick: 
 @Composable
 private fun SectionCard(steps: SectionSteps, current: LearnStep?, onStepClick: (LearnStep) -> Unit, modifier: Modifier = Modifier) {
     val section = steps.section
-    Card(modifier.fillMaxWidth()) {
+    Card(modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(section.label, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))

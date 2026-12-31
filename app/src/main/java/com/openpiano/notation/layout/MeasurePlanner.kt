@@ -1,5 +1,6 @@
 package com.openpiano.notation.layout
 
+import com.openpiano.domain.model.Clef
 import com.openpiano.domain.model.Hand
 import com.openpiano.domain.model.KeySignature
 import com.openpiano.domain.model.Measure
@@ -16,6 +17,9 @@ internal object MeasurePlanner {
     private const val STEM_LENGTH = 7 // half spaces, i.e. 3.5 spaces
     private const val BEAM_PITCH_HALF_SPACES = Metrics.BEAM_PITCH * 2
     private const val VOICE_REST_SHIFT = 4
+
+    /** Between a small clef and the note or barline that follows it. */
+    private const val CLEF_CHANGE_GAP = 0.4f
 
     /** Accidentals less than a sixth apart cannot share a column. */
     private const val ACCIDENTAL_CLEARANCE = 6
@@ -34,9 +38,10 @@ internal object MeasurePlanner {
         val rests: List<RestPlan>,
     )
 
-    fun plan(measure: Measure): MeasurePlan {
+    /** [nextTick] is where the following measure starts, or null for the last one. */
+    fun plan(measure: Measure, marks: StaffMarkIndex, nextTick: Int?): MeasurePlan {
         val notesByHand = measure.notes.groupBy { it.hand }
-        val staves = notesByHand.map { (hand, notes) -> planStaff(hand, notes, measure) }
+        val staves = notesByHand.map { (hand, notes) -> planStaff(hand, notes, measure, marks) }
         val chords = staves.flatMap { it.chords }
         val rests = staves.flatMap { it.rests }
         val columnTicks = (chords.map { it.tick } + rests.map { it.tick })
@@ -44,7 +49,8 @@ internal object MeasurePlanner {
             .sorted()
             .ifEmpty { listOf(measure.startTick) }
             .toIntArray()
-        val distances = columnDistances(measure, columnTicks, chords, rests)
+        val clefChanges = clefChanges(measure, columnTicks, marks, nextTick)
+        val distances = columnDistances(measure, columnTicks, chords, rests, clefChanges)
         return MeasurePlan(
             measure = measure,
             chords = chords,
@@ -54,10 +60,32 @@ internal object MeasurePlanner {
             columnTicks = columnTicks,
             columnDistances = distances.spacing,
             leadIn = distances.leadIn,
+            clefMarks = distances.clefMarks,
+            trailingRoom = distances.clefMarks.filter { it.column == columnTicks.size }.maxOfOrNull { it.offset } ?: 0f,
         )
     }
 
-    private fun planStaff(hand: Hand, notes: List<NoteEvent>, measure: Measure): StaffPlan {
+    private class ClefChangeAt(val hand: Hand, val clef: Clef, val column: Int)
+
+    /**
+     * The clef changes to announce: before the first column that reads another clef than the one before it, and
+     * before the closing barline when the next measure starts in yet another one. Of several changes between two
+     * columns only the outcome shows.
+     */
+    private fun clefChanges(measure: Measure, ticks: IntArray, marks: StaffMarkIndex, nextTick: Int?): List<ClefChangeAt> =
+        buildList {
+            for (hand in Hand.entries) {
+                var inForce = marks.clefAt(hand, measure.startTick)
+                for (column in 0..ticks.size) {
+                    val tick = if (column < ticks.size) ticks[column] else nextTick ?: break
+                    val clef = marks.clefAt(hand, tick)
+                    if (clef != inForce) add(ClefChangeAt(hand, clef, column))
+                    inForce = clef
+                }
+            }
+        }
+
+    private fun planStaff(hand: Hand, notes: List<NoteEvent>, measure: Measure, marks: StaffMarkIndex): StaffPlan {
         val end = measure.startTick + measure.lengthTicks
         val voices = notes.groupBy { it.voice }.toSortedMap().values.toList()
         val chords = ArrayList<ChordPlan>()
@@ -65,7 +93,7 @@ internal object MeasurePlanner {
         val rests = ArrayList<RestPlan>()
         voices.forEachIndexed { rank, voiceNotes ->
             val voiceChords = voiceNotes.groupBy { it.startTick }.toSortedMap()
-                .map { (tick, group) -> chordOf(hand, tick, group, end) }
+                .map { (tick, group) -> chordOf(hand, tick, group, end, marks) }
             val voiceGroups = beamGroups(voiceChords, measure)
             assignStems(voiceChords, voiceGroups, rank.takeIf { voices.size > 1 })
             val shift = when {
@@ -77,18 +105,21 @@ internal object MeasurePlanner {
             chords += voiceChords
             groups += voiceGroups
         }
-        assignHeads(chords, measure.key)
+        assignHeads(chords, measure.key, marks)
         return StaffPlan(chords, groups, rests)
     }
 
-    private fun chordOf(hand: Hand, tick: Int, group: List<NoteEvent>, measureEnd: Int): ChordPlan {
+    private fun chordOf(hand: Hand, tick: Int, group: List<NoteEvent>, measureEnd: Int, marks: StaffMarkIndex): ChordPlan {
+        fun positionOf(note: NoteEvent) = marks.position(hand, note.spelling, tick)
+        val sorted = group.sortedWith(compareBy({ positionOf(it) }, { it.pitch }))
         val length = minOf(group.maxOf { it.durationTicks }, measureEnd - tick).coerceAtLeast(1)
         return ChordPlan(
             hand = hand,
             voice = group.first().voice,
             tick = tick,
             soundingEnd = tick + length,
-            notes = group.sortedWith(compareBy({ Staff.position(it) }, { it.pitch })),
+            notes = sorted,
+            positions = IntArray(sorted.size) { positionOf(sorted[it]) },
             duration = Duration.fromTicks(length),
         )
     }
@@ -165,10 +196,11 @@ internal object MeasurePlanner {
     }
 
     /** Walks the staff in time order so that accidentals follow the measure's running alteration state. */
-    private fun assignHeads(chords: List<ChordPlan>, key: KeySignature) {
+    private fun assignHeads(chords: List<ChordPlan>, key: KeySignature, marks: StaffMarkIndex) {
         val alterations = HashMap<Int, Int>()
         for (chord in chords.sortedWith(compareBy({ it.tick }, { it.voice }))) {
-            val accidentals = chord.notes.map { accidentalFor(it, alterations, key) }
+            val octaves = marks.octavesAt(chord.hand, chord.tick)
+            val accidentals = chord.notes.map { accidentalFor(it, octaves, alterations, key) }
             val slots = accidentalSlots(chord.positions, accidentals)
             val offsets = headOffsets(chord.positions, chord.stemUp)
             chord.heads = chord.notes.indices.map {
@@ -178,10 +210,11 @@ internal object MeasurePlanner {
     }
 
     /** A tied continuation shows no accidental, because the tie carries the pitch, and leaves the state alone. */
-    private fun accidentalFor(note: NoteEvent, alterations: MutableMap<Int, Int>, key: KeySignature): Int? {
+    private fun accidentalFor(note: NoteEvent, octaves: Int, alterations: MutableMap<Int, Int>, key: KeySignature): Int? {
         if (note.tieStop) return null
         val spelling = note.spelling
-        val pitchId = spelling.octave * 7 + spelling.step
+        // The written octave: under an 8va the same pitch sits elsewhere and needs its accidental again.
+        val pitchId = (spelling.octave - octaves) * 7 + spelling.step
         val current = alterations[pitchId] ?: KeyAccidentals.alterOf(spelling.step, key)
         if (spelling.alter == current) return null
         alterations[pitchId] = spelling.alter
@@ -220,9 +253,15 @@ internal object MeasurePlanner {
         return offsets
     }
 
-    private class Spacing(val spacing: FloatArray, val leadIn: Float)
+    private class Spacing(val spacing: FloatArray, val leadIn: Float, val clefMarks: List<ClefMark>)
 
-    private fun columnDistances(measure: Measure, ticks: IntArray, chords: List<ChordPlan>, rests: List<RestPlan>): Spacing {
+    private fun columnDistances(
+        measure: Measure,
+        ticks: IntArray,
+        chords: List<ChordPlan>,
+        rests: List<RestPlan>,
+        clefChanges: List<ClefChangeAt>,
+    ): Spacing {
         val left = FloatArray(ticks.size)
         val right = FloatArray(ticks.size)
         for (chord in chords) {
@@ -235,6 +274,22 @@ internal object MeasurePlanner {
             left[column] = max(left[column], Metrics.REST_WIDTH / 2)
             right[column] = max(right[column], Metrics.REST_WIDTH / 2)
         }
+        // A clef goes left of what its own staff has in the column, which then has to make room for it.
+        val clefMarks = clefChanges.map { change ->
+            val column = change.column
+            // How far left of the column's centre the staff's own notation reaches; nothing at the barline.
+            var taken = 0f
+            if (column < ticks.size) {
+                for (chord in chords) {
+                    if (chord.hand == change.hand && chord.tick == ticks[column]) taken = max(taken, leftExtent(chord))
+                }
+                if (rests.any { it.hand == change.hand && it.tick == ticks[column] }) taken = max(taken, Metrics.REST_WIDTH / 2)
+            }
+            ClefMark(change.hand, change.clef, column, taken + CLEF_CHANGE_GAP + Smufl.clefChangeWidth(change.clef))
+        }
+        for (mark in clefMarks) {
+            if (mark.column < ticks.size) left[mark.column] = max(left[mark.column], mark.offset)
+        }
         val end = measure.startTick + measure.lengthTicks
         val leadIn = MeasurePlan.PAD_START + left[0]
         val spacing = FloatArray(ticks.size) { i ->
@@ -244,7 +299,7 @@ internal object MeasurePlanner {
             max(max(MIN_SPACING, BASE_SPACING + log2(gap / QUARTER_TICKS).toFloat()), clearance)
         }
         spacing[spacing.lastIndex] += (MIN_MEASURE_CONTENT - leadIn - spacing.sum()).coerceAtLeast(0f)
-        return Spacing(spacing, leadIn)
+        return Spacing(spacing, leadIn, clefMarks)
     }
 
     /** Distance from the column centre to the left end of the chord including its accidentals. */

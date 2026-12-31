@@ -2,6 +2,7 @@ package com.openpiano.notation.render
 
 import com.openpiano.domain.model.Hand
 import com.openpiano.domain.model.KeySignature
+import com.openpiano.domain.model.Spelling
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -34,16 +35,16 @@ class NoteColorStateTest {
 
         val press = state.wrongPresses.single()
         assertEquals(Hand.LEFT, press.hand)
-        assertEquals(1, press.position)
+        assertEquals(Spelling(5, 0, 2), press.spelling)
     }
 
     @Test
-    fun whenPitchIsMiddleC_thenItSitsOnTheLedgerLineBelowTheTrebleStaff() {
+    fun whenPitchIsMiddleC_thenItIsOnTheTrebleStaff() {
         state.addWrongPress(60, 0.0, cMajor)
 
         val press = state.wrongPresses.single()
         assertEquals(Hand.RIGHT, press.hand)
-        assertEquals(-2, press.position)
+        assertEquals(Spelling(0, 0, 4), press.spelling)
     }
 
     @Test

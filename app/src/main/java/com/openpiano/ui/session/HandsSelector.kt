@@ -35,7 +35,7 @@ import com.openpiano.ui.theme.OpenPianoTheme
 @Composable
 fun HandsSelector(hands: HandSelection, onHandsChange: (HandSelection) -> Unit, modifier: Modifier = Modifier) {
     Row(
-        modifier = modifier.background(MaterialTheme.colorScheme.surfaceContainer, CircleShape).padding(4.dp),
+        modifier = modifier.background(MaterialTheme.colorScheme.surfaceContainerLow, CircleShape).padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         HandToggle(hands, Hand.LEFT, R.string.hands_left_letter, R.string.hands_left_clef, onHandsChange)

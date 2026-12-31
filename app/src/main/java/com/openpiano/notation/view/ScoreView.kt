@@ -24,7 +24,6 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.openpiano.R
 import com.openpiano.domain.model.HandSelection
@@ -43,14 +42,15 @@ enum class ScoreViewMode { VERTICAL, HORIZONTAL, PAGED }
 /** The score is always dark on light, whatever the app theme. */
 internal val SCORE_PAPER = Color(0xFFFDFCFA)
 
-private const val DEFAULT_DP_PER_SPACE = 8f
+private const val DEFAULT_DP_PER_SPACE = 5.5f
 private const val MIN_DP_PER_SPACE = 4f
 private const val MAX_DP_PER_SPACE = 16f
 
 /**
  * Side margin of the score, so that the loop handles, which sit on barlines or just outside the outer notes of a
- * segment, stay clear of the system back gesture: their edges are at least this far from either side of the screen
- * (a staff starts two staff spaces right of its left padding edge) and their grips point into the range.
+ * segment, stay clear of the system back gesture: with the 8 dp of the card the score sits in, their edges are at
+ * least 32 dp from either side of the screen (a staff starts two staff spaces right of its left padding edge) and
+ * their grips point into the range.
  *
  * The wrapped layouts are engraved for the width inside the margin and placed inside a padding, so the gesture
  * layer's local coordinates already exclude the margin and no hit test needs to know about it; that also holds
@@ -58,7 +58,7 @@ private const val MAX_DP_PER_SPACE = 16f
  * [systemGestureExclusion] is only a second line of defence, as Android honours a limited exclusion height per edge.
  * [ScoreViewMode.HORIZONTAL] scrolls instead, see [HorizontalScore].
  */
-internal val PAGE_MARGIN = 32.dp
+internal val PAGE_MARGIN = 24.dp
 
 /** An engraved score together with the scale (dp per staff space) it was engraved for. */
 internal class Engraving(val score: EngravedScore, val dpPerSpace: Float)
@@ -88,9 +88,6 @@ private class CursorClock {
  * cursor enters the last measure of the current one, which suits in-tempo playing where the player reads ahead;
  * false shows the page that contains the cursor, which suits wait-for-note practice where the player is still
  * looking for the notes under the cursor.
- *
- * [bottomInset] is the height covered at the bottom by something floating over the score: the paper runs under it,
- * but the content can be scrolled, or is paged and scaled, to stay clear of it.
  */
 @Composable
 fun ScoreView(
@@ -106,7 +103,6 @@ fun ScoreView(
     onMeasureTap: (measureIndex: Int) -> Unit,
     modifier: Modifier = Modifier,
     canSelectNotes: Boolean = false,
-    bottomInset: Dp = 0.dp,
 ) {
     val resources = LocalResources.current
     val painter = remember(resources) { ScorePainter(resources.getFont(R.font.bravura)) }
@@ -131,8 +127,8 @@ fun ScoreView(
     BoxWithConstraints(modifier.background(SCORE_PAPER).clipToBounds().systemGestureExclusion()) {
         val density = LocalDensity.current.density
         val widthPx = constraints.maxWidth
-        // At least a pixel, as the layouts divide by it and an inset may exceed a very low window.
-        val heightPx = (constraints.maxHeight - (bottomInset.value * density).toInt()).coerceAtLeast(1)
+        // At least a pixel, as the layouts divide by it and the bars around the score may fill a very low window.
+        val heightPx = constraints.maxHeight.coerceAtLeast(1)
         val layout = if (mode == ScoreViewMode.HORIZONTAL) ScoreLayout.SINGLE_LINE else ScoreLayout.WRAPPED
         val marginPx = PAGE_MARGIN.value * density
         val widthInSpaces = if (layout == ScoreLayout.WRAPPED) (widthPx - 2 * marginPx) / (engravedZoom * density) else 0f
@@ -158,7 +154,6 @@ fun ScoreView(
                     onMeasureTap = onMeasureTap,
                     onPinch = { factor -> zoom = (zoom * factor).coerceIn(MIN_DP_PER_SPACE, MAX_DP_PER_SPACE) },
                     onPinchEnd = { engravedZoom = zoom },
-                    bottomInset = bottomInset,
                     modifier = Modifier.padding(horizontal = PAGE_MARGIN),
                 )
                 ScoreViewMode.HORIZONTAL -> HorizontalScore(

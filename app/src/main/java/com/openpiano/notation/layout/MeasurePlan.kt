@@ -1,5 +1,6 @@
 package com.openpiano.notation.layout
 
+import com.openpiano.domain.model.Clef
 import com.openpiano.domain.model.Hand
 import com.openpiano.domain.model.Measure
 import com.openpiano.domain.model.NoteEvent
@@ -24,10 +25,10 @@ internal class ChordPlan(
     val soundingEnd: Int,
     /** Sorted by ascending staff position. */
     val notes: List<NoteEvent>,
+    /** Written staff position of each of [notes], under the clef and 8va in force. */
+    val positions: IntArray,
     val duration: Duration,
 ) {
-    val positions = IntArray(notes.size) { Staff.position(notes[it]) }
-
     // Assigned by MeasurePlanner once beam groups and voices are known.
     var stemUp = true
     var beamed = false
@@ -46,6 +47,16 @@ internal class RestPlan(
     val shift: Int,
 )
 
+/** A small clef announcing that [hand] reads [clef] from here on. */
+internal class ClefMark(
+    val hand: Hand,
+    val clef: Clef,
+    /** The column it precedes, or the number of columns for one before the closing barline. */
+    val column: Int,
+    /** Distance from that column or barline back to the left edge of the glyph. */
+    val offset: Float,
+)
+
 internal class MeasurePlan(
     val measure: Measure,
     val chords: List<ChordPlan>,
@@ -60,6 +71,9 @@ internal class MeasurePlan(
     private val columnDistances: FloatArray,
     /** Fixed space between the content start and the first column. */
     val leadIn: Float,
+    val clefMarks: List<ClefMark>,
+    /** Fixed space before the closing barline for a clef change there, else 0. */
+    val trailingRoom: Float,
 ) {
     /** The part of the width that justification may stretch. */
     val stretchableWidth: Float = columnDistances.sum()
@@ -71,6 +85,7 @@ internal class MeasurePlan(
         val xs = FloatArray(columnTicks.size + 1)
         xs[0] = contentStart + leadIn
         for (i in columnDistances.indices) xs[i + 1] = xs[i] + columnDistances[i] * stretch
+        xs[columnTicks.size] += trailingRoom
         return xs
     }
 

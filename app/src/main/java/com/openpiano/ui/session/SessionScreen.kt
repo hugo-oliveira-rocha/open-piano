@@ -35,7 +35,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -57,9 +56,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -81,10 +78,11 @@ import com.openpiano.domain.model.TimeSignature
 import com.openpiano.midi.MidiPortRef
 import com.openpiano.midi.MidiPorts
 import com.openpiano.notation.render.NoteColorState
-import com.openpiano.notation.view.SCORE_PAPER
 import com.openpiano.notation.view.ScoreView
 import com.openpiano.notation.view.ScoreViewMode
 import com.openpiano.session.SessionMode
+import com.openpiano.ui.common.HeaderCard
+import com.openpiano.ui.common.scoreCard
 import com.openpiano.ui.devices.DeviceConfirmationDialog
 import com.openpiano.ui.learn.labelRes
 import com.openpiano.ui.theme.OpenPianoTheme
@@ -208,12 +206,12 @@ private fun SessionContent(
     val showTopBar = !(canHideTopBar && topBarHidden)
     Scaffold(
         modifier = modifier,
-        // The score and the dock handle the side and bottom insets, so the paper reaches the edges.
+        // The score card and the control bar handle the side and bottom insets themselves.
         contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top),
         topBar = {
             if (showTopBar) {
-                TopAppBar(
-                    title = { Text(ready?.score?.title.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                HeaderCard(
+                    title = ready?.score?.title.orEmpty(),
                     navigationIcon = {
                         IconButton(onClick = actions.onBack) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.session_back))
@@ -233,7 +231,7 @@ private fun SessionContent(
             }
         },
         bottomBar = { ready?.let { ControlBar(it, actions) } },
-        // The Scaffold puts the snackbar above the dock, which keeps clear of the navigation bar itself.
+        // The Scaffold puts the snackbar above the control bar, which keeps clear of the navigation bar itself.
         snackbarHost = {
             SnackbarHost(snackbarHostState, if (ready == null) Modifier.navigationBarsPadding() else Modifier)
         },
@@ -249,21 +247,19 @@ private fun SessionContent(
                 )
             }
             is SessionUiState.Ready -> {
-                // The score runs on behind the dock, and is told how much of it the dock covers.
-                Box(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
+                Box(Modifier.fillMaxSize().padding(padding)) {
                     ScorePane(
                         uiState,
                         cursorTick,
                         actions,
-                        bottomInset = padding.calculateBottomPadding(),
                         Modifier
                             .fillMaxSize()
-                            // The paper reaches the screen edges; only the notation keeps clear of a cutout or side bar.
-                            .background(SCORE_PAPER)
-                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
+                            // The whole card keeps clear of a cutout or side bar.
+                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                            .scoreCard(),
                     )
                     if (!showTopBar) {
-                        ShowTopBarButton(onClick = { topBarHidden = false }, Modifier.align(Alignment.TopCenter))
+                        ShowTopBarButton(onClick = { topBarHidden = false }, Modifier.align(Alignment.TopEnd))
                     }
                 }
                 if (showMixer) {
@@ -316,7 +312,6 @@ private fun ScorePane(
     state: SessionUiState.Ready,
     cursorTick: () -> Double,
     actions: SessionActions,
-    bottomInset: Dp,
     modifier: Modifier = Modifier,
 ) {
     ScoreView(
@@ -332,7 +327,6 @@ private fun ScorePane(
         onMeasureTap = actions.onMeasureTap,
         modifier = modifier,
         canSelectNotes = state.learn == null && !state.isRunning,
-        bottomInset = bottomInset,
     )
 }
 

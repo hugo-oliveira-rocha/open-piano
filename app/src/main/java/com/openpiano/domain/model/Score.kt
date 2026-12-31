@@ -53,7 +53,13 @@ data class Measure(
     val notes: List<NoteEvent>,
 )
 
-data class Score(val title: String, val measures: List<Measure>, val tempoMap: TempoMap) {
+data class Score(
+    val title: String,
+    val measures: List<Measure>,
+    val tempoMap: TempoMap,
+    /** Clefs and 8va marks of the source; null when it has none (MIDI), so that they are derived automatically. */
+    val staffMarks: StaffMarks? = null,
+) {
     val totalTicks: Int = measures.lastOrNull()?.let { it.startTick + it.lengthTicks } ?: 0
 
     /** All notes flattened; each note's id equals its index. */

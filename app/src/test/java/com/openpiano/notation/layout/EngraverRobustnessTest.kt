@@ -3,8 +3,10 @@ package com.openpiano.notation.layout
 import com.openpiano.domain.model.Hand
 import com.openpiano.domain.model.KeySignature
 import com.openpiano.domain.model.Measure
+import com.openpiano.domain.model.OctaveShift
 import com.openpiano.domain.model.PPQ
 import com.openpiano.domain.model.Score
+import com.openpiano.domain.model.StaffMarks
 import com.openpiano.domain.model.TempoMap
 import com.openpiano.domain.model.TimeSignature
 import org.junit.Assert.assertEquals
@@ -86,6 +88,8 @@ class EngraverRobustnessTest {
                 note(Step.C, 0, 1440, hand = Hand.LEFT),
             ),
         )
+            // Shifts of the file's own, after the last note, keep every note written where it sounds.
+            .copy(staffMarks = StaffMarks(emptyList(), Hand.entries.map { OctaveShift(PPQ * 4, PPQ * 5, it, 1) }))
 
         assertSound(score)
         val system = engraveSingleLine(score).systems.single()

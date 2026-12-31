@@ -7,8 +7,12 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
+/** The navy of the launcher icon: the control bar, and the text and selection on its white pill. */
+internal val BrandNavy = Color(0xFF1F2A44)
+
 // Fixed OpenPiano colours, navy with a warm amber as tertiary, so that the app looks the same on every phone.
 // Every role that Material components read is set, so that none falls back to the purple baseline.
+// The background is tinted and `surface` is the colour of the cards lying on it, in both modes.
 private val LightColors = lightColorScheme(
     primary = Color(0xFF3B5BA9),
     onPrimary = Color(0xFFFFFFFF),
@@ -17,7 +21,7 @@ private val LightColors = lightColorScheme(
     inversePrimary = Color(0xFFB2C5FF),
     secondary = Color(0xFF525B78),
     onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFDCE2F9),
+    secondaryContainer = Color(0xFFCCD7F6),
     onSecondaryContainer = Color(0xFF151B2C),
     tertiary = Color(0xFF8A5200),
     onTertiary = Color(0xFFFFFFFF),
@@ -27,9 +31,9 @@ private val LightColors = lightColorScheme(
     onError = Color(0xFFFFFFFF),
     errorContainer = Color(0xFFFFDAD6),
     onErrorContainer = Color(0xFF410002),
-    background = Color(0xFFF9F9FE),
+    background = Color(0xFFDDE6FA),
     onBackground = Color(0xFF191C24),
-    surface = Color(0xFFF9F9FE),
+    surface = Color(0xFFFFFFFF),
     onSurface = Color(0xFF191C24),
     surfaceVariant = Color(0xFFE1E3EF),
     onSurfaceVariant = Color(0xFF444856),
@@ -38,13 +42,13 @@ private val LightColors = lightColorScheme(
     outlineVariant = Color(0xFFC4C7D4),
     inverseSurface = Color(0xFF2E313A),
     inverseOnSurface = Color(0xFFF0F0F8),
-    surfaceDim = Color(0xFFD9DAE2),
-    surfaceBright = Color(0xFFF9F9FE),
+    surfaceDim = Color(0xFFD5DCEE),
+    surfaceBright = Color(0xFFFFFFFF),
     surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFF3F3FA),
-    surfaceContainer = Color(0xFFEDEEF5),
-    surfaceContainerHigh = Color(0xFFE7E8F0),
-    surfaceContainerHighest = Color(0xFFE1E3EC),
+    surfaceContainerLow = Color(0xFFF7F8FE),
+    surfaceContainer = Color(0xFFF3F5FD),
+    surfaceContainerHigh = Color(0xFFEEF1FB),
+    surfaceContainerHighest = Color(0xFFE5E9F6),
 )
 
 private val DarkColors = darkColorScheme(
@@ -65,9 +69,9 @@ private val DarkColors = darkColorScheme(
     onError = Color(0xFF690005),
     errorContainer = Color(0xFF93000A),
     onErrorContainer = Color(0xFFFFDAD6),
-    background = Color(0xFF0B0F1A),
+    background = Color(0xFF111A30),
     onBackground = Color(0xFFE3E5F0),
-    surface = Color(0xFF0B0F1A),
+    surface = Color(0xFF1C2747),
     onSurface = Color(0xFFE3E5F0),
     surfaceVariant = Color(0xFF414761),
     onSurfaceVariant = Color(0xFFC3C7DA),
@@ -76,12 +80,12 @@ private val DarkColors = darkColorScheme(
     outlineVariant = Color(0xFF414761),
     inverseSurface = Color(0xFFE3E5F0),
     inverseOnSurface = Color(0xFF2B3040),
-    surfaceDim = Color(0xFF0B0F1A),
-    surfaceBright = Color(0xFF313851),
-    surfaceContainerLowest = Color(0xFF070A13),
-    surfaceContainerLow = Color(0xFF121826),
-    surfaceContainer = Color(0xFF161D2F),
-    surfaceContainerHigh = Color(0xFF1F2A44),
+    surfaceDim = Color(0xFF111A30),
+    surfaceBright = Color(0xFF36416A),
+    surfaceContainerLowest = Color(0xFF0D1426),
+    surfaceContainerLow = Color(0xFF18223E),
+    surfaceContainer = Color(0xFF222D4E),
+    surfaceContainerHigh = BrandNavy,
     surfaceContainerHighest = Color(0xFF2A3554),
 )
 
@@ -94,9 +98,9 @@ fun OpenPianoTheme(
 }
 
 /**
- * The dark scheme whatever the system mode, for the controls that float over the light sheet, so that standard
- * components and their popups need no colour overrides. Their navy background (`#1F2A44`) is
- * `surfaceContainerHigh`; a `Surface` of that colour also provides the matching content colour.
+ * The dark scheme whatever the system mode, for the navy control bar under the light sheet, so that standard
+ * components and their popups need no colour overrides. The bar's [BrandNavy] is `surfaceContainerHigh`; a `Surface`
+ * of that colour also provides the matching content colour.
  */
 @Composable
 fun DockTheme(content: @Composable () -> Unit) {

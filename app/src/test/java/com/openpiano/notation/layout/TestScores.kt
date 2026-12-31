@@ -65,7 +65,7 @@ internal fun scoreOf(
 }
 
 internal fun Score.withMeasure(index: Int, transform: (Measure) -> Measure) =
-    Score(title, measures.mapIndexed { i, measure -> if (i == index) transform(measure) else measure }, tempoMap)
+    copy(measures = measures.mapIndexed { i, measure -> if (i == index) transform(measure) else measure })
 
 internal fun engraveWrapped(score: Score, width: Float) = Engraver.engrave(score, ScoreLayout.WRAPPED, width)
 
