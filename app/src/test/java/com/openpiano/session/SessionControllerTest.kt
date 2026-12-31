@@ -219,22 +219,42 @@ class SessionControllerPracticeTest {
     }
 
     @Test
-    fun whenChordIsCompleted_thenItStaysGreenUntilEachKeyIsReleased() {
+    fun whenChordIsCompleted_thenItStaysGreenAfterItsKeysAreReleased() {
         f.controller.start(SessionMode.PRACTICE)
         f.controller.onNoteOn(60, 0)
         f.controller.onNoteOn(48, 0)
-        assertEquals(listOf(listOf(1) to NoteColor.CORRECT, listOf(0) to NoteColor.CORRECT), f.output.colors)
 
         f.controller.onNoteOff(60)
-        assertEquals(listOf(1) to NoteColor.DEFAULT, f.lastColors)
         f.controller.onNoteOff(48)
 
-        assertEquals(listOf(0) to NoteColor.DEFAULT, f.lastColors)
-        assertEquals(4, f.output.colors.size)
+        assertEquals(listOf(listOf(1) to NoteColor.CORRECT, listOf(0) to NoteColor.CORRECT), f.output.colors)
     }
 
     @Test
-    fun whenKeyIsReleasedAfterTheTakeEnded_thenItsNotesStillRevert() {
+    fun whenKeyHeldFromACompletedChordIsReleasedDuringTheNext_thenItsNoteStaysGreen() {
+        f.controller.setHands(HandSelection.RIGHT)
+        f.controller.start(SessionMode.PRACTICE)
+        f.controller.onNoteOn(60, 0)
+        f.controller.onNoteOn(64, 0)
+
+        f.controller.onNoteOff(60)
+
+        assertEquals(listOf(listOf(1) to NoteColor.CORRECT, listOf(2) to NoteColor.CORRECT), f.output.colors)
+    }
+
+    @Test
+    fun whenKeyIsReleasedWhileTheNextChordAwaitsItsPitch_thenTheCompletedNoteStaysGreen() {
+        val repeated = Fixture(score = scoreOf(Spec(60, 0, Hand.RIGHT), Spec(60, 960, Hand.RIGHT)))
+        repeated.controller.start(SessionMode.PRACTICE)
+        repeated.controller.onNoteOn(60, 0)
+
+        repeated.controller.onNoteOff(60)
+
+        assertEquals(listOf(listOf(0) to NoteColor.CORRECT), repeated.output.colors)
+    }
+
+    @Test
+    fun whenTakeEnds_thenColoursAreClearedAndALaterNoteOffColoursNothing() {
         f.controller.setHands(HandSelection.RIGHT)
         f.controller.tapMeasure(3)
         f.controller.start(SessionMode.PRACTICE)
@@ -243,7 +263,20 @@ class SessionControllerPracticeTest {
 
         f.controller.onNoteOff(60)
 
-        assertEquals(listOf(6) to NoteColor.DEFAULT, f.lastColors)
+        assertEquals(2, f.output.clears)
+        assertEquals(listOf(listOf(6) to NoteColor.CORRECT), f.output.colors)
+    }
+
+    @Test
+    fun whenTakeIsStopped_thenColoursAreCleared() {
+        f.controller.start(SessionMode.PRACTICE)
+        f.controller.onNoteOn(60, 0)
+
+        f.controller.stop()
+        f.controller.onNoteOff(60)
+
+        assertEquals(2, f.output.clears)
+        assertEquals(listOf(listOf(1) to NoteColor.CORRECT), f.output.colors)
     }
 
     @Test
@@ -300,6 +333,27 @@ class SessionControllerPracticeTest {
         f.controller.onNoteOff(60)
 
         assertEquals(listOf(6) to NoteColor.DEFAULT, f.lastColors)
+    }
+
+    @Test
+    fun whenALoopRestarts_thenReleasedNotesRevertAndTheHeldChordStaysGreenUntilReleased() {
+        f.controller.setHands(HandSelection.RIGHT)
+        f.controller.setLoop(LoopRange.Measures(0..1))
+        f.controller.start(SessionMode.PRACTICE)
+        f.controller.onNoteOn(60, 0)
+        f.controller.onNoteOff(60)
+        f.controller.onNoteOn(64, 0)
+        f.controller.onNoteOff(64)
+
+        f.controller.onNoteOn(67, 0)
+
+        assertEquals(listOf(1, 2) to NoteColor.DEFAULT, f.lastColors)
+        assertEquals(4, f.output.colors.size)
+
+        f.controller.onNoteOff(67)
+
+        assertEquals(listOf(4) to NoteColor.DEFAULT, f.lastColors)
+        assertEquals(1, f.output.clears)
     }
 
     @Test

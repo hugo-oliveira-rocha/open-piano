@@ -77,8 +77,9 @@ private const val MISS_FLASH_NANOS = 400_000_000L
  * with the [scheduler] sounding the metronome and the accompaniment, or the whole score when playing along, and judges
  * every key press at the position the player was hearing when pressing: the press time minus [latencyNanos].
  *
- * A note is green or red only while the key that played it is held, even after its pass or take has ended. A missed
- * note has no key, so it flashes red briefly instead.
+ * A note is green or red only while the key that played it is held, in Play even after its pass or take has ended. In
+ * Practice the notes of a completed chord stay green until the loop starts over, and all colours clear when the take
+ * ends. A missed note has no key, so it flashes red briefly instead.
  *
  * A [backingTrack] is started with every Play pass, at the position of the take's first tick, and stopped with the take.
  * Practice has no clock to keep it in sync, so it stays silent there.
@@ -97,7 +98,10 @@ class SessionController(
     private val backingTrack: BackingTrack = NoBackingTrack,
 ) {
     private sealed interface Take {
-        class Practice(val engine: WaitModeEngine) : Take
+        class Practice(val engine: WaitModeEngine) : Take {
+            /** The notes of the chords completed in this pass, which stay green. */
+            val completedNotes = mutableSetOf<Int>()
+        }
 
         class Play(val engine: TempoModeEngine) : Take {
             var counters = PlayCounters()
@@ -206,7 +210,10 @@ class SessionController(
         }
     }
 
-    /** Ends the take without a result; the notes of keys still held stay coloured until released. */
+    /**
+     * Ends the take without a result. A Practice take clears all colours; after a Play take the notes of keys still held
+     * stay coloured until released.
+     */
     fun stop() {
         if (take != null) halt()
     }
@@ -232,8 +239,12 @@ class SessionController(
 
     fun onNoteOff(pitch: Int) {
         output.releaseWrongPress(pitch)
-        heldNotes.remove(pitch)?.let { output.colorNotes(it, NoteColor.DEFAULT) }
-        (take as? Take.Practice)?.engine?.onNoteOff(pitch)
+        val practice = take as? Take.Practice
+        heldNotes.remove(pitch)?.let { noteIds ->
+            val staysGreen = practice != null && noteIds.all { it in practice.completedNotes }
+            if (!staysGreen) output.colorNotes(noteIds, NoteColor.DEFAULT)
+        }
+        practice?.engine?.onNoteOff(pitch)
     }
 
     /** Forgets every held key, for when the keyboard is gone and no note-off will arrive. */
@@ -281,6 +292,7 @@ class SessionController(
     }
 
     private fun halt() {
+        if (take is Take.Practice) forgetColors()
         if (take is Take.Play) {
             clock.pause(now())
             scheduler.reset()
@@ -314,10 +326,15 @@ class SessionController(
     }
 
     private fun onPracticePress(practice: Take.Practice, pitch: Int) {
+        // Read first: the press that completes the chord moves the engine on to the next one.
+        val chord = practice.engine.currentChord
         when (val event = practice.engine.onNoteOn(pitch)) {
             is WaitEvent.Matched -> {
                 colorHeld(pitch, event.noteIds, NoteColor.CORRECT)
-                if (event.chordCompleted) advanceCursor(practice)
+                if (event.chordCompleted) {
+                    checkNotNull(chord).notes.forEach { practice.completedNotes += it.noteIds.asList() }
+                    advanceCursor(practice)
+                }
             }
             is WaitEvent.Wrong -> output.markWrongPress(event.pitch, checkNotNull(practice.engine.currentTick).toDouble())
             else -> Unit
@@ -330,12 +347,21 @@ class SessionController(
         when {
             tick != null -> output.onCursor(tick)
             // A range without chords would restart forever, so only a range that had chords loops.
-            loop != null && practice.engine.report().totalChords > 0 -> startPractice()
+            loop != null && practice.engine.report().totalChords > 0 -> {
+                revertReleasedNotes(practice)
+                startPractice()
+            }
             else -> {
                 halt()
                 output.onFinished(TakeResult.Practice(practice.engine.report()))
             }
         }
+    }
+
+    /** Ends the green of the pass's completed notes, except for those whose key is still held. */
+    private fun revertReleasedNotes(practice: Take.Practice) {
+        val released = practice.completedNotes - heldNotes.values.flatMap { it.asList() }.toSet()
+        if (released.isNotEmpty()) output.colorNotes(released.toIntArray(), NoteColor.DEFAULT)
     }
 
     private fun startPlayPass() {
