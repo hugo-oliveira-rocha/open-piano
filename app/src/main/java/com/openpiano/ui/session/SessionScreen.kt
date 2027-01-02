@@ -27,9 +27,11 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconToggleButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -45,6 +47,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalView
@@ -85,7 +88,10 @@ import com.openpiano.ui.common.HeaderCard
 import com.openpiano.ui.common.scoreCard
 import com.openpiano.ui.devices.DeviceConfirmationDialog
 import com.openpiano.ui.learn.labelRes
+import com.openpiano.ui.theme.BrandNavy
 import com.openpiano.ui.theme.OpenPianoTheme
+
+private const val MIDDLE_C = 60
 
 /** Everything the session screen can ask for; the stateless content has no other way to reach the view model. */
 class SessionActions(
@@ -106,6 +112,7 @@ class SessionActions(
     val onHandsChange: (HandSelection) -> Unit,
     val onAccompanyChange: (Boolean) -> Unit,
     val onPlayAlongChange: (Boolean) -> Unit,
+    val onListenChange: (Boolean) -> Unit,
     val onBpmChange: (Double) -> Unit,
     val onTapTempo: () -> Unit,
     val onBackingOffsetChange: (Int) -> Unit,
@@ -113,6 +120,10 @@ class SessionActions(
     val onVolumeChangeFinished: (MixerChannel) -> Unit,
     val onMutedChange: (MixerChannel, Boolean) -> Unit,
     val onLocalEchoChange: (Boolean) -> Unit,
+    val onPlayOnPhoneChange: (Boolean) -> Unit,
+    val onScreenPianoChange: (Boolean) -> Unit,
+    val onScreenKeyDown: (pitch: Int, timestampNanos: Long) -> Unit,
+    val onScreenKeyUp: (pitch: Int) -> Unit,
     val onLatencyTrimChange: (Int) -> Unit,
     val onLatencyTrimChangeFinished: () -> Unit,
     val onRetry: () -> Unit,
@@ -159,6 +170,7 @@ fun SessionScreen(viewModel: SessionViewModel, onBack: () -> Unit, modifier: Mod
             onHandsChange = viewModel::onHandsChange,
             onAccompanyChange = viewModel::onAccompanyChange,
             onPlayAlongChange = viewModel::onPlayAlongChange,
+            onListenChange = viewModel::onListenChange,
             onBpmChange = viewModel::onBpmChange,
             onTapTempo = viewModel::onTapTempo,
             onBackingOffsetChange = viewModel::onBackingOffsetChange,
@@ -166,6 +178,10 @@ fun SessionScreen(viewModel: SessionViewModel, onBack: () -> Unit, modifier: Mod
             onVolumeChangeFinished = viewModel::onVolumeChangeFinished,
             onMutedChange = viewModel::onMutedChange,
             onLocalEchoChange = viewModel::onLocalEchoChange,
+            onPlayOnPhoneChange = viewModel::onPlayOnPhoneChange,
+            onScreenPianoChange = viewModel::onScreenPianoChange,
+            onScreenKeyDown = viewModel::onScreenKeyDown,
+            onScreenKeyUp = viewModel::onScreenKeyUp,
             onLatencyTrimChange = viewModel::onLatencyTrimChange,
             onLatencyTrimChangeFinished = viewModel::onLatencyTrimChangeFinished,
             onRetry = viewModel::onRetry,
@@ -200,9 +216,11 @@ private fun SessionContent(
 ) {
     var showMixer by rememberSaveable { mutableStateOf(false) }
     val ready = uiState as? SessionUiState.Ready
-    // Only a landscape score may hide the top bar: that is where height is short.
+    // Only a landscape score may hide the top bar: that is where height is short, so with the piano it starts hidden.
     val canHideTopBar = ready != null && LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-    var topBarHidden by rememberSaveable { mutableStateOf(false) }
+    // Keyed on the piano, so that showing it hides the bar and hiding it brings the bar back.
+    val screenPiano = ready?.settings?.screenPiano == true
+    var topBarHidden by rememberSaveable(screenPiano) { mutableStateOf(screenPiano) }
     val showTopBar = !(canHideTopBar && topBarHidden)
     Scaffold(
         modifier = modifier,
@@ -219,6 +237,7 @@ private fun SessionContent(
                     },
                     actions = {
                         if (ready != null) {
+                            ScreenPianoToggle(ready.settings.screenPiano, actions.onScreenPianoChange)
                             SessionMenu(ready, actions, onMixerClick = { showMixer = true })
                         }
                         if (canHideTopBar) {
@@ -230,8 +249,23 @@ private fun SessionContent(
                 )
             }
         },
-        bottomBar = { ready?.let { ControlBar(it, actions) } },
-        // The Scaffold puts the snackbar above the control bar, which keeps clear of the navigation bar itself.
+        bottomBar = {
+            ready?.let { state ->
+                // Navy behind the piano, so that the screen does not show at the control bar's rounded corners.
+                Column(if (state.settings.screenPiano) Modifier.background(BrandNavy) else Modifier) {
+                    if (state.settings.screenPiano) {
+                        ScreenPiano(
+                            keys = state.pianoKeys,
+                            startPitch = remember(state.score) { medianPitch(state.score) },
+                            onKeyDown = actions.onScreenKeyDown,
+                            onKeyUp = actions.onScreenKeyUp,
+                        )
+                    }
+                    ControlBar(state, actions)
+                }
+            }
+        },
+        // The Scaffold puts the snackbar above these bars, of which the control bar keeps clear of the navigation bar.
         snackbarHost = {
             SnackbarHost(snackbarHostState, if (ready == null) Modifier.navigationBarsPadding() else Modifier)
         },
@@ -272,6 +306,7 @@ private fun SessionContent(
                         onVolumeChangeFinished = actions.onVolumeChangeFinished,
                         onMutedChange = actions.onMutedChange,
                         onLocalEchoChange = actions.onLocalEchoChange,
+                        onPlayOnPhoneChange = actions.onPlayOnPhoneChange,
                         onLatencyTrimChange = actions.onLatencyTrimChange,
                         onLatencyTrimChangeFinished = actions.onLatencyTrimChangeFinished,
                         onDismiss = { showMixer = false },
@@ -287,10 +322,31 @@ private fun SessionContent(
                         initialOutputKey = it.rememberedOutputKey,
                         onConfirm = actions.onDevicesConfirmed,
                         onDismiss = actions.onDevicesDismissed,
+                        onUseScreenPiano = { actions.onScreenPianoChange(true) },
                     )
                 }
             }
         }
+    }
+}
+
+/** The pitch in the middle of the piece, where the on-screen piano opens; middle C for a piece without notes. */
+private fun medianPitch(score: Score): Int =
+    score.notes.map { it.pitch }.sorted().let { it.getOrElse(it.size / 2) { MIDDLE_C } }
+
+@Composable
+private fun ScreenPianoToggle(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    FilledIconToggleButton(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        colors = IconButtonDefaults.filledIconToggleButtonColors(
+            containerColor = Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            checkedContainerColor = MaterialTheme.colorScheme.primary,
+            checkedContentColor = MaterialTheme.colorScheme.onPrimary,
+        ),
+    ) {
+        Icon(Icons.Default.Piano, contentDescription = stringResource(R.string.screen_piano_toggle))
     }
 }
 
@@ -332,7 +388,8 @@ private fun ScorePane(
 
 /**
  * Everything that is not needed while playing: the score view, whether the app plays the other hand, of which there
- * is none with both on, and whether it plays the whole score, the mixer and the keyboard connection.
+ * is none with both on, whether it plays the whole score, whether a Play take is only listened to, which a Learn step
+ * cannot be, the mixer and the keyboard connection.
  */
 @Composable
 private fun SessionMenu(state: SessionUiState.Ready, actions: SessionActions, onMixerClick: () -> Unit) {
@@ -375,6 +432,15 @@ private fun SessionMenu(state: SessionUiState.Ready, actions: SessionActions, on
                 checked = state.playAlong,
                 onClick = { choose { actions.onPlayAlongChange(!state.playAlong) } },
             )
+            if (state.learn == null) {
+                val playing = state.mode == SessionMode.PLAY
+                CheckableItem(
+                    label = stringResource(R.string.hands_listen),
+                    checked = state.listen && playing,
+                    enabled = playing,
+                    onClick = { choose { actions.onListenChange(!state.listen) } },
+                )
+            }
             HorizontalDivider()
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.session_mixer)) },
@@ -454,6 +520,7 @@ internal val previewActions = SessionActions(
     onHandsChange = {},
     onAccompanyChange = {},
     onPlayAlongChange = {},
+    onListenChange = {},
     onBpmChange = {},
     onTapTempo = {},
     onBackingOffsetChange = {},
@@ -461,6 +528,10 @@ internal val previewActions = SessionActions(
     onVolumeChangeFinished = {},
     onMutedChange = { _, _ -> },
     onLocalEchoChange = {},
+    onPlayOnPhoneChange = {},
+    onScreenPianoChange = {},
+    onScreenKeyDown = { _, _ -> },
+    onScreenKeyUp = {},
     onLatencyTrimChange = {},
     onLatencyTrimChangeFinished = {},
     onRetry = {},
@@ -476,6 +547,7 @@ private fun SessionContentPreview() {
             uiState = SessionUiState.Ready(
                 score = previewScore,
                 noteColors = remember { NoteColorState(previewScore.notes.size) },
+                pianoKeys = remember { PianoKeyState() },
                 settings = Settings(),
                 userBpm = 96.0,
                 mode = SessionMode.PLAY,

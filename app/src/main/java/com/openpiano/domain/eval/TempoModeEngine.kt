@@ -74,6 +74,24 @@ class TempoModeEngine(
         return Judgement(Verdict.WRONG_NOTE, intArrayOf(), 0)
     }
 
+    /**
+     * The unplayed pitches of the earliest onset that still has one, from the on-time window in the past to the match
+     * window ahead; empty when there is none. Changes nothing.
+     */
+    fun duePitches(positionTick: Double): Set<Int> {
+        val position = toRealNanos(positionTick)
+        var i = lowerBound(position - config.onTimeWindowNanos)
+        while (i < expectedNanos.size && resolved[i]) i++
+        if (i == expectedNanos.size || expectedNanos[i] > position + config.matchWindowNanos) return emptySet()
+        val onset = expectedNanos[i]
+        val pitches = mutableSetOf<Int>()
+        while (i < expectedNanos.size && expectedNanos[i] == onset) {
+            if (!resolved[i]) pitches += expectedNotes[i].pitch
+            i++
+        }
+        return pitches
+    }
+
     /** Finalises notes more than the match window in the past as missed; returns the newly finalised judgements. */
     fun advanceTo(positionTick: Double): List<Judgement> =
         finaliseMissesBefore(toRealNanos(positionTick) - config.matchWindowNanos)

@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
@@ -46,12 +48,13 @@ fun MixerSheet(
     onVolumeChangeFinished: (MixerChannel) -> Unit,
     onMutedChange: (MixerChannel, Boolean) -> Unit,
     onLocalEchoChange: (Boolean) -> Unit,
+    onPlayOnPhoneChange: (Boolean) -> Unit,
     onLatencyTrimChange: (Int) -> Unit,
     onLatencyTrimChangeFinished: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
             ChannelRow(
                 name = stringResource(R.string.mixer_metronome),
                 channel = settings.metronome,
@@ -82,6 +85,10 @@ fun MixerSheet(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.mixer_local_echo), Modifier.weight(1f))
                 Switch(checked = settings.localEcho, onCheckedChange = onLocalEchoChange)
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.mixer_play_on_phone), Modifier.weight(1f))
+                Switch(checked = settings.playOnPhone, onCheckedChange = onPlayOnPhoneChange)
             }
             Text(
                 text = stringResource(R.string.mixer_latency_trim, settings.latencyTrimMs),
@@ -159,6 +166,7 @@ private fun MixerSheetPreview() {
             onVolumeChangeFinished = {},
             onMutedChange = { _, _ -> },
             onLocalEchoChange = {},
+            onPlayOnPhoneChange = {},
             onLatencyTrimChange = {},
             onLatencyTrimChangeFinished = {},
             onDismiss = {},

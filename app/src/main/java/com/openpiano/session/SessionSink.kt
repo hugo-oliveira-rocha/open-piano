@@ -9,12 +9,13 @@ import kotlin.math.roundToInt
 
 /**
  * Routes what the scheduler plays: the metronome always sounds on the phone; auto-played notes go to the keyboard when
- * it has an output port and to the phone's synth otherwise. Called from the playback thread.
+ * it has an output port and [playOnPhone] is off, and to the phone's synth otherwise. Called from the playback thread.
  */
 internal class SessionSink(
     private val audioEngine: AudioEngine,
     private val midiConnectionManager: MidiConnectionManager,
     private val pianoChannel: () -> ChannelSettings,
+    private val playOnPhone: () -> Boolean,
 ) : PlaybackSink {
     override fun noteOn(pitch: Int, velocity: Int, hand: Hand, atNanos: Long) {
         val piano = pianoChannel()
@@ -43,7 +44,7 @@ internal class SessionSink(
         midiConnectionManager.sendAllNotesOff()
     }
 
-    private fun hasKeyboardOutput() = midiConnectionManager.connection.value?.output != null
+    private fun hasKeyboardOutput() = !playOnPhone() && midiConnectionManager.connection.value?.output != null
 
     private companion object {
         const val MAX_VELOCITY = 127

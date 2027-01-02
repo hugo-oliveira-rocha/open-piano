@@ -29,6 +29,10 @@ data class Settings(
     val latencyTrimMs: Int = 0,
     /** Plays the keys the user presses through the phone's own synth. */
     val localEcho: Boolean = false,
+    /** Sounds the notes the app plays on the phone, even when the keyboard has an output port. */
+    val playOnPhone: Boolean = false,
+    /** Shows the on-screen piano in a session, which then needs no keyboard. */
+    val screenPiano: Boolean = false,
     val scoreViewMode: ScoreViewMode = ScoreViewMode.VERTICAL,
     val lastInputPortKey: String? = null,
     val lastOutputPortKey: String? = null,
@@ -46,6 +50,8 @@ class SettingsStore(context: Context) {
             backing = prefs.channel(MixerChannel.BACKING),
             latencyTrimMs = prefs[LATENCY_TRIM_MS] ?: 0,
             localEcho = prefs[LOCAL_ECHO] ?: false,
+            playOnPhone = prefs[PLAY_ON_PHONE] ?: false,
+            screenPiano = prefs[SCREEN_PIANO] ?: false,
             scoreViewMode = prefs[SCORE_VIEW_MODE]?.let { name -> ScoreViewMode.entries.firstOrNull { it.name == name } }
                 ?: ScoreViewMode.VERTICAL,
             lastInputPortKey = prefs[LAST_INPUT_PORT],
@@ -68,6 +74,14 @@ class SettingsStore(context: Context) {
 
     suspend fun setLocalEcho(enabled: Boolean) {
         dataStore.edit { it[LOCAL_ECHO] = enabled }
+    }
+
+    suspend fun setPlayOnPhone(enabled: Boolean) {
+        dataStore.edit { it[PLAY_ON_PHONE] = enabled }
+    }
+
+    suspend fun setScreenPiano(enabled: Boolean) {
+        dataStore.edit { it[SCREEN_PIANO] = enabled }
     }
 
     suspend fun setScoreViewMode(mode: ScoreViewMode) {
@@ -102,6 +116,8 @@ class SettingsStore(context: Context) {
     private companion object {
         val LATENCY_TRIM_MS = intPreferencesKey("latency_trim_ms")
         val LOCAL_ECHO = booleanPreferencesKey("local_echo")
+        val PLAY_ON_PHONE = booleanPreferencesKey("play_on_phone")
+        val SCREEN_PIANO = booleanPreferencesKey("screen_piano")
         val SCORE_VIEW_MODE = stringPreferencesKey("score_view_mode")
         val AUTO_ADVANCE = booleanPreferencesKey("auto_advance")
         val LAST_INPUT_PORT = stringPreferencesKey("last_input_port_key")

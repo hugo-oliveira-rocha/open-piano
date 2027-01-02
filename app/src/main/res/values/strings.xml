@@ -41,6 +41,7 @@
     <string name="devices_input_title">Keyboard input</string>
     <string name="devices_output_title">Playback output</string>
     <string name="devices_output_none">None (use phone speaker)</string>
+    <string name="devices_use_screen_piano">Use on-screen piano</string>
     <string name="devices_no_input">Connect your keyboard with a USB cable. It will appear here once Android detects it.</string>
     <string name="devices_port_number">Port %1$d</string>
     <string name="devices_usb">USB</string>
@@ -55,6 +56,9 @@
     <string name="view_mode_vertical">Vertical</string>
     <string name="view_mode_horizontal">Horizontal</string>
     <string name="view_mode_paged">Page</string>
+    <string name="screen_piano_toggle">On-screen piano</string>
+    <string name="screen_piano_keys">Piano keys</string>
+    <string name="screen_piano_overview">Keyboard overview, tap or drag to move along the keys</string>
     <string name="mode_practice">Practice</string>
     <string name="mode_play">Play</string>
     <string name="transport_back_to_start">Back to start</string>
@@ -72,6 +76,7 @@
     <string name="hands_left">Left hand</string>
     <string name="hands_accompany">Accompany</string>
     <string name="hands_play_along">Play along</string>
+    <string name="hands_listen">Listen (not graded)</string>
     <string name="tempo_bpm">%1$d BPM</string>
     <string name="tempo_slower">Slower</string>
     <string name="tempo_faster">Faster</string>
@@ -80,6 +85,7 @@
     <string name="feedback_early">Early −%1$d ms</string>
     <string name="feedback_late">Late +%1$d ms</string>
     <string name="feedback_wrong_note">Wrong note</string>
+    <string name="feedback_listening">Listening, not graded</string>
     <string name="feedback_counters">Correct %1$d · Wrong %2$d · Early %3$d · Late %4$d</string>
     <string name="feedback_last_pass">Last %1$d%%</string>
     <string name="mixer_metronome">Metronome</string>
@@ -87,6 +93,7 @@
     <string name="mixer_mute">Mute %1$s</string>
     <string name="mixer_unmute">Unmute %1$s</string>
     <string name="mixer_local_echo">Play my notes on the phone</string>
+    <string name="mixer_play_on_phone">Play the sheet on the phone speaker</string>
     <string name="mixer_latency_trim">Latency trim: %1$d ms</string>
     <string name="results_accuracy">Accuracy: %1$d%%</string>
     <string name="results_wrong_notes">Wrong notes: %1$d</string>

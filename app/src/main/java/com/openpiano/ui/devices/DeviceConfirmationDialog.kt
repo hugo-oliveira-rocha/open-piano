@@ -34,7 +34,8 @@ import com.openpiano.ui.theme.OpenPianoTheme
 
 /**
  * The mandatory step before a session: the user explicitly picks the keyboard input and the playback output.
- * Initial selections are only defaults; nothing is connected until [onConfirm].
+ * Initial selections are only defaults; nothing is connected until [onConfirm]. [onUseScreenPiano], where given, offers
+ * to go on without a keyboard.
  */
 @Composable
 fun DeviceConfirmationDialog(
@@ -43,6 +44,7 @@ fun DeviceConfirmationDialog(
     initialOutputKey: String?,
     onConfirm: (input: MidiPortRef, output: MidiPortRef?) -> Unit,
     onDismiss: () -> Unit,
+    onUseScreenPiano: (() -> Unit)? = null,
 ) {
     val (initialInput, initialOutput) = remember { defaultSelection(ports, initialInputKey, initialOutputKey) }
     var inputKey by remember { mutableStateOf(initialInput?.key) }
@@ -80,7 +82,13 @@ fun DeviceConfirmationDialog(
                 onClick = { selectedInput?.let { onConfirm(it, selectedOutput) } },
             ) { Text(stringResource(R.string.common_confirm)) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) } },
+        // Not in a Row of their own, so that the dialog can wrap the three buttons on a narrow screen.
+        dismissButton = {
+            onUseScreenPiano?.let {
+                TextButton(onClick = it) { Text(stringResource(R.string.devices_use_screen_piano)) }
+            }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) }
+        },
     )
 }
 
@@ -142,7 +150,7 @@ private fun DeviceConfirmationDialogPreview() {
     }
 }
 
-@Preview(showBackground = true)
+@Preview(showBackground = true, widthDp = 360)
 @Composable
 private fun DeviceConfirmationDialogEmptyPreview() {
     OpenPianoTheme {
@@ -152,6 +160,7 @@ private fun DeviceConfirmationDialogEmptyPreview() {
             initialOutputKey = null,
             onConfirm = { _, _ -> },
             onDismiss = {},
+            onUseScreenPiano = {},
         )
     }
 }

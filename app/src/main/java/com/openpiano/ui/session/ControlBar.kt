@@ -116,13 +116,22 @@ fun ControlBar(state: SessionUiState.Ready, actions: SessionActions, modifier: M
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     if (state.mode == SessionMode.PLAY) {
-                        FeedbackIndicator(
-                            counters = state.counters,
-                            press = state.lastPress,
-                            lastPass = state.lastPass,
-                            neededAccuracy = state.learn?.let { LearnPath.PASS_ACCURACY },
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                        )
+                        val feedbackModifier = Modifier.padding(horizontal = 16.dp)
+                        if (state.listen) {
+                            Text(
+                                text = stringResource(R.string.feedback_listening),
+                                modifier = feedbackModifier,
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        } else {
+                            FeedbackIndicator(
+                                counters = state.counters,
+                                press = state.lastPress,
+                                lastPass = state.lastPass,
+                                neededAccuracy = state.learn?.let { LearnPath.PASS_ACCURACY },
+                                modifier = feedbackModifier,
+                            )
+                        }
                     }
                     if (oneRow) OneRow(state, actions, fontScale) else TwoRows(state, actions, fontScale)
                 }
@@ -301,6 +310,7 @@ private fun PreviewControlBar(learn: LearnState? = null) {
             state = SessionUiState.Ready(
                 score = previewScore,
                 noteColors = remember { NoteColorState(previewScore.notes.size) },
+                pianoKeys = remember { PianoKeyState() },
                 settings = Settings(),
                 userBpm = 96.0,
                 mode = SessionMode.PLAY,

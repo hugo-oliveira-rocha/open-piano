@@ -56,6 +56,9 @@ interface SessionOutput {
     /** The key of [pitch] was released; remove its wrong-press notehead, if any. */
     fun releaseWrongPress(pitch: Int)
 
+    /** The keys to light on the on-screen piano; called only when the set changes. */
+    fun onExpectedKeys(pitches: Set<Int>)
+
     /** [press] is the judgement of the key press that caused the update, null if only missed notes did. */
     fun onPlayProgress(counters: PlayCounters, press: Judgement?)
 
@@ -77,16 +80,23 @@ private const val MISS_FLASH_NANOS = 400_000_000L
  * with the [scheduler] sounding the metronome and the accompaniment, or the whole score when playing along, and judges
  * every key press at the position the player was hearing when pressing: the press time minus [latencyNanos].
  *
+ * With listen on, a Play take is instead only listened to: the app also sounds the selected hands, key presses are not
+ * judged, and there is no result.
+ *
  * A note is green or red only while the key that played it is held, in Play even after its pass or take has ended. In
  * Practice the notes of a completed chord stay green until the loop starts over, and all colours clear when the take
- * ends. A missed note has no key, so it flashes red briefly instead.
+ * ends; a latched release leaves its note green and its key satisfied, as if still held. A missed note has no key, so it
+ * flashes red briefly instead.
  *
- * A [backingTrack] is started with every Play pass, at the position of the take's first tick, and stopped with the take.
- * Practice has no clock to keep it in sync, so it stays silent there.
+ * The expected keys are those of the awaited chord still to be pressed in Practice, those of the note that is due in
+ * Play, and those of the notes the app is heard sounding while listening; none without a take.
+ *
+ * A [backingTrack] is started with every Play or Listen pass, at the position of the take's first tick, and stopped
+ * with the take. Practice has no clock to keep it in sync, so it stays silent there.
  *
  * Not thread safe: call everything from one thread. [now] is the time base of the clock and of the press timestamps.
- * Changing hands, accompaniment, play-along or loop stops a running take; moving the start position is ignored while
- * one runs, and while a segment is set because that starts at its first note.
+ * Changing hands, accompaniment, play-along, listen or loop stops a running take; moving the start position is ignored
+ * while one runs, and while a segment is set because that starts at its first note.
  */
 class SessionController(
     private val score: Score,
@@ -106,7 +116,13 @@ class SessionController(
         class Play(val engine: TempoModeEngine) : Take {
             var counters = PlayCounters()
         }
+
+        /** A Play take that is only listened to, so it has no engine; [keys] are those of the notes the app sounds. */
+        class Listen(val keys: List<SoundingKey>) : Take
     }
+
+    /** The key of [pitch] sounds from [startTick] until [endTick]. */
+    private class SoundingKey(val pitch: Int, val startTick: Int, val endTick: Int)
 
     /** A missed note, red until [untilNanos]. */
     private class Flash(val noteIds: IntArray, val untilNanos: Long)
@@ -117,12 +133,16 @@ class SessionController(
     private var hands = HandSelection.BOTH
     private var accompany = false
     private var playAlong = false
+    private var listen = false
 
     /** The notes coloured by each held pitch. */
     private val heldNotes = mutableMapOf<Int, IntArray>()
 
     /** In the order they expire. */
     private val flashes = ArrayDeque<Flash>()
+
+    /** The expected keys last reported. */
+    private var expectedKeys = emptySet<Int>()
 
     /** Written tempo is 1.0; applied when a Play take starts. */
     var tempoScale = 1.0
@@ -167,6 +187,11 @@ class SessionController(
         playAlong = value
     }
 
+    fun setListen(value: Boolean) {
+        stop()
+        listen = value
+    }
+
     fun setLoop(value: LoopRange?) {
         stop()
         loop = value
@@ -206,7 +231,7 @@ class SessionController(
         forgetColors()
         when (mode) {
             SessionMode.PRACTICE -> startPractice()
-            SessionMode.PLAY -> startPlayPass()
+            SessionMode.PLAY -> if (listen) startListenPass() else startPlayPass()
         }
     }
 
@@ -218,9 +243,10 @@ class SessionController(
         if (take != null) halt()
     }
 
-    fun onNoteOn(pitch: Int, timestampNanos: Long) {
+    /** Judges a key press; the answer is the colour of the pressed key, [NoteColor.DEFAULT] if it is not judged. */
+    fun onNoteOn(pitch: Int, timestampNanos: Long): NoteColor =
         when (val current = take) {
-            is Take.Practice -> onPracticePress(current, pitch)
+            is Take.Practice -> onPracticePress(current, pitch).also { showPendingKeys() }
             is Take.Play -> {
                 val heard = heardTick(timestampNanos)
                 val judgement = current.engine.onNoteOn(pitch, heard)
@@ -232,19 +258,26 @@ class SessionController(
                     Verdict.EARLY, Verdict.LATE -> colorHeld(pitch, judgement.noteIds, NoteColor.WRONG)
                 }
                 output.onPlayProgress(current.counters, judgement)
+                showExpected(current.engine.duePitches(heard))
+                if (judgement.verdict == Verdict.CORRECT) NoteColor.CORRECT else NoteColor.WRONG
             }
-            null -> Unit
+            is Take.Listen, null -> NoteColor.DEFAULT
         }
-    }
 
-    fun onNoteOff(pitch: Int) {
+    /**
+     * A key was released. With [latch], a Practice take treats a key that counts towards the awaited chord as still
+     * held, so that a chord may be pressed one key after the other.
+     */
+    fun onNoteOff(pitch: Int, latch: Boolean = false) {
         output.releaseWrongPress(pitch)
         val practice = take as? Take.Practice
         heldNotes.remove(pitch)?.let { noteIds ->
+            if (latch && practice?.engine?.isSatisfied(pitch) == true) practice.completedNotes += noteIds.asList()
             val staysGreen = practice != null && noteIds.all { it in practice.completedNotes }
             if (!staysGreen) output.colorNotes(noteIds, NoteColor.DEFAULT)
         }
-        practice?.engine?.onNoteOff(pitch)
+        if (!latch) practice?.engine?.onNoteOff(pitch)
+        showPendingKeys()
     }
 
     /** Forgets every held key, for when the keyboard is gone and no note-off will arrive. */
@@ -252,7 +285,21 @@ class SessionController(
 
     /** Call about every frame of a take: handles missed notes and their flashes, and ends a pass past its end. */
     fun tick(nowNanos: Long) {
-        val play = take as? Take.Play ?: return
+        when (val current = take) {
+            is Take.Play -> tickPlay(current, nowNanos)
+            is Take.Listen -> tickListen(current, nowNanos)
+            is Take.Practice, null -> Unit
+        }
+    }
+
+    /**
+     * The cursor of a running Play or Listen take: what the player hears, never before the take's first note; null
+     * otherwise.
+     */
+    fun playCursorTick(nowNanos: Long): Double? =
+        if (take is Take.Play || take is Take.Listen) heardTick(nowNanos).coerceAtLeast(firstTick.toDouble()) else null
+
+    private fun tickPlay(play: Take.Play, nowNanos: Long) {
         while (flashes.isNotEmpty() && flashes.first().untilNanos <= nowNanos) {
             output.colorNotes(flashes.removeFirst().noteIds, NoteColor.DEFAULT)
         }
@@ -262,12 +309,30 @@ class SessionController(
             misses.forEach { miss(play, it, nowNanos) }
             output.onPlayProgress(play.counters, null)
         }
-        if (isPastEnd(tick)) endPlayPass(play, nowNanos)
+        // Ending the pass may end the take, after which no key may be lit again.
+        if (isPastEnd(tick)) endPlayPass(play, nowNanos) else showExpected(play.engine.duePitches(tick))
     }
 
-    /** The cursor of a running Play take: what the player hears, never before the take's first note; null otherwise. */
-    fun playCursorTick(nowNanos: Long): Double? =
-        if (take is Take.Play) heardTick(nowNanos).coerceAtLeast(firstTick.toDouble()) else null
+    private fun tickListen(listen: Take.Listen, nowNanos: Long) {
+        val tick = heardTick(nowNanos)
+        if (isPastEnd(tick)) {
+            endListenPass()
+        } else {
+            val sounding = listen.keys.filter { tick >= it.startTick && tick < minOf(it.endTick, endTick) }
+            showExpected(sounding.map { it.pitch }.toSet())
+        }
+    }
+
+    private fun showExpected(pitches: Set<Int>) {
+        if (pitches == expectedKeys) return
+        expectedKeys = pitches
+        output.onExpectedKeys(pitches)
+    }
+
+    private fun showPendingKeys() {
+        val practice = take as? Take.Practice ?: return
+        showExpected(practice.engine.pendingPitches)
+    }
 
     private fun loopedMeasures(): IntRange? = (loop as? LoopRange.Measures)?.measures
 
@@ -292,13 +357,17 @@ class SessionController(
     }
 
     private fun halt() {
-        if (take is Take.Practice) forgetColors()
-        if (take is Take.Play) {
-            clock.pause(now())
-            scheduler.reset()
-            backingTrack.stop()
+        when (take) {
+            is Take.Practice -> forgetColors()
+            is Take.Play, is Take.Listen -> {
+                clock.pause(now())
+                scheduler.reset()
+                backingTrack.stop()
+            }
+            null -> Unit
         }
         take = null
+        showExpected(emptySet())
         // Flashes end in tick(), which only works on a running take.
         flashes.forEach { output.colorNotes(it.noteIds, NoteColor.DEFAULT) }
         flashes.clear()
@@ -323,21 +392,26 @@ class SessionController(
         val practice = Take.Practice(WaitModeEngine(timeline()))
         take = practice
         advanceCursor(practice)
+        showPendingKeys()
     }
 
-    private fun onPracticePress(practice: Take.Practice, pitch: Int) {
+    private fun onPracticePress(practice: Take.Practice, pitch: Int): NoteColor {
         // Read first: the press that completes the chord moves the engine on to the next one.
         val chord = practice.engine.currentChord
-        when (val event = practice.engine.onNoteOn(pitch)) {
+        return when (val event = practice.engine.onNoteOn(pitch)) {
             is WaitEvent.Matched -> {
                 colorHeld(pitch, event.noteIds, NoteColor.CORRECT)
                 if (event.chordCompleted) {
                     checkNotNull(chord).notes.forEach { practice.completedNotes += it.noteIds.asList() }
                     advanceCursor(practice)
                 }
+                NoteColor.CORRECT
             }
-            is WaitEvent.Wrong -> output.markWrongPress(event.pitch, checkNotNull(practice.engine.currentTick).toDouble())
-            else -> Unit
+            is WaitEvent.Wrong -> {
+                output.markWrongPress(event.pitch, checkNotNull(practice.engine.currentTick).toDouble())
+                NoteColor.WRONG
+            }
+            else -> NoteColor.DEFAULT
         }
     }
 
@@ -368,17 +442,47 @@ class SessionController(
         val play = Take.Play(TempoModeEngine(timeline(), score.tempoMap, tempoScale, evalConfig))
         take = play
         output.onPlayProgress(play.counters, null)
+        startPlayback()
+    }
+
+    private fun startListenPass() {
+        take = Take.Listen(soundingKeys())
+        startPlayback()
+    }
+
+    /** The keys of what the scheduler plays in this take: a tied chain sounds as one note from its first. */
+    private fun soundingKeys(): List<SoundingKey> {
+        val noteEnds = score.notes.associate { it.id to it.startTick + it.durationTicks }
+        return Hand.entries.filter(::appPlays).flatMap { hand ->
+            val selection = if (hand == Hand.RIGHT) HandSelection.RIGHT else HandSelection.LEFT
+            ChordTimeline.build(score, selection, firstTick, endTick).chords.flatMap { chord ->
+                chord.notes.map { note ->
+                    SoundingKey(note.pitch, chord.tick, note.noteIds.maxOf { noteEnds.getValue(it) })
+                }
+            }
+        }
+    }
+
+    /** Counts in one measure before the take's first tick and runs the clock, the app's notes and the backing track. */
+    private fun startPlayback() {
         val at = now()
         clock.pause(at)
         clock.setTempoScale(tempoScale, at)
         clock.seek((firstTick - score.measures[startMeasure].time.ticksPerMeasure).toDouble(), at)
         scheduler.notesFromTick = firstTick
         scheduler.endTick = endTick
-        scheduler.playRightHand = playAlong || (accompany && !hands.includes(Hand.RIGHT))
-        scheduler.playLeftHand = playAlong || (accompany && !hands.includes(Hand.LEFT))
+        scheduler.playRightHand = appPlays(Hand.RIGHT)
+        scheduler.playLeftHand = appPlays(Hand.LEFT)
         scheduler.reset()
         clock.start(at)
         backingTrack.startAt(firstTick, clock.wallNanosAt(firstTick.toDouble()), tempoScale)
+    }
+
+    /** A selected hand is the player's, so the app sounds it only to be listened to; the other one only accompanies. */
+    private fun appPlays(hand: Hand) = playAlong || (if (hands.includes(hand)) listen else accompany)
+
+    private fun endListenPass() {
+        if (loop != null) startListenPass() else halt()
     }
 
     private fun endPlayPass(play: Take.Play, nowNanos: Long) {

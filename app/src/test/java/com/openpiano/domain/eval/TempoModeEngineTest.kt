@@ -317,4 +317,43 @@ class TempoModeEngineTest {
         assertEquals(5_000, engine.report().correct)
         assertTrue("took $elapsedMs ms", elapsedMs < 1_000)
     }
+
+    @Test
+    fun whenAnOnsetIsWithinTheMatchWindowAhead_thenItIsDue() {
+        val engine = engineOf(NoteSpec(60, 960))
+
+        assertEquals(emptySet<Int>(), engine.duePitches(960.0 - ticksAt(351.0)))
+        assertEquals(setOf(60), engine.duePitches(960.0 - ticksAt(350.0)))
+    }
+
+    @Test
+    fun whenAnUnplayedOnsetIsMoreThanTheOnTimeWindowPast_thenItIsNoLongerDue() {
+        val engine = engineOf(NoteSpec(60, 960))
+
+        assertEquals(setOf(60), engine.duePitches(960.0 + ticksAt(100.0)))
+        assertEquals(emptySet<Int>(), engine.duePitches(960.0 + ticksAt(101.0)))
+    }
+
+    @Test
+    fun whenPartOfAChordIsPlayed_thenTheRestStaysDueBeforeALaterOnset() {
+        val engine = engineOf(NoteSpec(60, 960), NoteSpec(64, 960), NoteSpec(67, 1200))
+
+        assertEquals(setOf(60, 64), engine.duePitches(960.0))
+        engine.onNoteOn(60, 960.0)
+        assertEquals(setOf(64), engine.duePitches(960.0))
+        engine.onNoteOn(64, 960.0)
+
+        assertEquals(setOf(67), engine.duePitches(960.0))
+    }
+
+    @Test
+    fun whenAPitchRepeats_thenItIsDueAgainAfterThePress() {
+        val engine = engineOf(NoteSpec(60, 960), NoteSpec(60, 1200))
+        engine.onNoteOn(60, 960.0)
+
+        assertEquals(setOf(60), engine.duePitches(960.0))
+        engine.onNoteOn(60, 1200.0)
+
+        assertEquals(emptySet<Int>(), engine.duePitches(1200.0))
+    }
 }

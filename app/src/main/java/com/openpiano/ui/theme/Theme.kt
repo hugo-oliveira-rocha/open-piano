@@ -10,6 +10,9 @@ import androidx.compose.ui.graphics.Color
 /** The navy of the launcher icon: the control bar, and the text and selection on its white pill. */
 internal val BrandNavy = Color(0xFF1F2A44)
 
+/** The bright amber of the dark scheme, also used by name for what is lit in both system modes. */
+internal val AmberOnDark = Color(0xFFFFB454)
+
 // Fixed OpenPiano colours, navy with a warm amber as tertiary, so that the app looks the same on every phone.
 // Every role that Material components read is set, so that none falls back to the purple baseline.
 // The background is tinted and `surface` is the colour of the cards lying on it, in both modes.
@@ -61,7 +64,7 @@ private val DarkColors = darkColorScheme(
     onSecondary = Color(0xFF283047),
     secondaryContainer = Color(0xFF3A4360),
     onSecondaryContainer = Color(0xFFDCE2F9),
-    tertiary = Color(0xFFFFB454),
+    tertiary = AmberOnDark,
     onTertiary = Color(0xFF2B1B05),
     tertiaryContainer = Color(0xFF5C3D0C),
     onTertiaryContainer = Color(0xFFFFDDB5),

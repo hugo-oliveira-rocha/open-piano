@@ -13,7 +13,10 @@ sealed interface WaitEvent {
     data object Ignored : WaitEvent
 }
 
-/** Practice mode: waits at each chord until all its pitches are held at once; no rhythm judgement. */
+/**
+ * Practice mode: waits at each chord until all its pitches are held at once; no rhythm judgement. A key whose release
+ * the engine is not told of stays satisfied, which is how the keys of the on-screen piano are latched.
+ */
 class WaitModeEngine(private val timeline: ChordTimeline) {
     private var index = 0
     private val satisfied = mutableSetOf<Int>()
@@ -26,6 +29,12 @@ class WaitModeEngine(private val timeline: ChordTimeline) {
     val isFinished: Boolean get() = index >= timeline.chords.size
 
     val currentTick: Int? get() = currentChord?.tick
+
+    /** The pitches of the current chord that no key satisfies yet; empty once finished. */
+    val pendingPitches: Set<Int>
+        get() = currentChord?.notes.orEmpty().map { it.pitch }.filterNot { it in satisfied }.toSet()
+
+    fun isSatisfied(pitch: Int): Boolean = pitch in satisfied
 
     fun onNoteOn(pitch: Int): WaitEvent {
         val chord = currentChord ?: return WaitEvent.Ignored

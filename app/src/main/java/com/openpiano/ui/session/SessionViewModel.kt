@@ -91,6 +91,7 @@ sealed interface SessionUiState {
     data class Ready(
         val score: Score,
         val noteColors: NoteColorState,
+        val pianoKeys: PianoKeyState,
         val settings: Settings,
         /** What the tempo control edits: the tempo of the piece, or the target tempo of the section in Learn mode. */
         val userBpm: Double,
@@ -101,6 +102,8 @@ sealed interface SessionUiState {
         val hands: HandSelection = HandSelection.BOTH,
         val accompany: Boolean = false,
         val playAlong: Boolean = false,
+        /** A Play take is only listened to: not graded, and it needs no keyboard. */
+        val listen: Boolean = false,
         val counters: PlayCounters = PlayCounters(),
         val lastPress: Judgement? = null,
         /** Result of the previous pass of a looping Play take. */
@@ -130,6 +133,9 @@ private const val BPM_SAVE_DELAY_MS = 500L
 private const val NANOS_PER_MILLI = 1_000_000L
 private const val PERCENT = 100.0
 
+/** A touch has no strength, so every key of the on-screen piano sounds alike. */
+private const val SCREEN_KEY_VELOCITY = 80
+
 class SessionViewModel(
     private val pieceId: Long,
     private val learnTarget: LearnTarget?,
@@ -153,6 +159,7 @@ class SessionViewModel(
     private var restingCursorTick by mutableDoubleStateOf(0.0)
 
     private val backingTrack = BackingTrackPlayer(viewModelScope)
+    private val pianoKeys = PianoKeyState()
 
     private var controller: SessionController? = null
     private lateinit var piece: PieceEntity
@@ -193,7 +200,7 @@ class SessionViewModel(
         viewModelScope.launch {
             // Hopping to the main thread through a channel keeps the order and the press timestamps.
             for (event in keyEvents) {
-                if (event.isDown) controller?.onNoteOn(event.pitch, event.timestampNanos) else controller?.onNoteOff(event.pitch)
+                if (event.isDown) press(event.pitch, event.timestampNanos) else release(event.pitch)
             }
         }
         viewModelScope.launch {
@@ -201,6 +208,7 @@ class SessionViewModel(
                 if (connection == null) {
                     // The note-offs of keys held at this moment will never arrive.
                     controller?.releaseAllKeys()
+                    pianoKeys.releaseAll()
                 }
                 val running = controller?.takeIf { it.isRunning }
                 if (connection == null && running != null) {
@@ -216,6 +224,17 @@ class SessionViewModel(
     fun cursorTick(): Double {
         val resting = restingCursorTick
         return controller?.playCursorTick(System.nanoTime()) ?: resting
+    }
+
+    /** Sounds at once and is judged on the same call, with no hop through the key event channel. */
+    fun onScreenKeyDown(pitch: Int, timestampNanos: Long) {
+        audioEngine.noteOn(pitch, SCREEN_KEY_VELOCITY)
+        press(pitch, timestampNanos)
+    }
+
+    fun onScreenKeyUp(pitch: Int) {
+        audioEngine.noteOff(pitch)
+        release(pitch, latch = true)
     }
 
     fun onStart() = audioEngine.start()
@@ -293,6 +312,11 @@ class SessionViewModel(
         updateReady { it.copy(playAlong = playAlong) }
     }
 
+    fun onListenChange(listen: Boolean) {
+        controller?.setListen(listen)
+        updateReady { it.copy(listen = listen) }
+    }
+
     fun onBpmChange(bpm: Double) {
         val controller = controller ?: return
         val learn = (_uiState.value as? SessionUiState.Ready)?.learn
@@ -343,6 +367,20 @@ class SessionViewModel(
     fun onLocalEchoChange(enabled: Boolean) {
         updateSettings { it.copy(localEcho = enabled) }
         viewModelScope.launch { settingsStore.setLocalEcho(enabled) }
+    }
+
+    fun onPlayOnPhoneChange(enabled: Boolean) {
+        // Stopped before the change, so that no note is left sounding on the output it was started on.
+        controller?.stop()
+        updateSettings { it.copy(playOnPhone = enabled) }
+        viewModelScope.launch { settingsStore.setPlayOnPhone(enabled) }
+    }
+
+    /** Showing or hiding the piano leaves a running take alone. */
+    fun onScreenPianoChange(enabled: Boolean) {
+        updateSettings { it.copy(screenPiano = enabled) }
+        if (enabled) onDevicesDismissed()
+        viewModelScope.launch { settingsStore.setScreenPiano(enabled) }
     }
 
     fun onLatencyTrimChange(trimMs: Int) {
@@ -417,7 +455,13 @@ class SessionViewModel(
 
         val noteColors = NoteColorState(score.notes.size)
         val clock = TransportClock(score.tempoMap)
-        val scheduler = PlaybackScheduler(score, clock, SessionSink(audioEngine, midiConnectionManager) { settings.piano })
+        val sink = SessionSink(
+            audioEngine,
+            midiConnectionManager,
+            pianoChannel = { settings.piano },
+            playOnPhone = { settings.playOnPhone },
+        )
+        val scheduler = PlaybackScheduler(score, clock, sink)
         controller = SessionController(
             score = score,
             clock = clock,
@@ -430,6 +474,7 @@ class SessionViewModel(
         _uiState.value = SessionUiState.Ready(
             score,
             noteColors,
+            pianoKeys,
             settings,
             loaded.userBpm,
             mode = if (start != null) SessionMode.PLAY else SessionMode.PRACTICE,
@@ -445,13 +490,25 @@ class SessionViewModel(
             }
         }
         start?.let(::enterStep)
-        // Reading the score needs no keyboard, so the dialog may be dismissed; starting a take re-opens it.
-        if (midiConnectionManager.connection.value == null) openDeviceDialog()
+        // Reading the score needs no keyboard, so the dialog may be dismissed; starting a graded take re-opens it.
+        if (needsKeyboard()) openDeviceDialog()
+    }
+
+    /** No keyboard is connected and the on-screen piano is not there in its place. */
+    private fun needsKeyboard() = !settings.screenPiano && midiConnectionManager.connection.value == null
+
+    private fun press(pitch: Int, timestampNanos: Long) =
+        pianoKeys.press(pitch, controller?.onNoteOn(pitch, timestampNanos) ?: NoteColor.DEFAULT)
+
+    private fun release(pitch: Int, latch: Boolean = false) {
+        pianoKeys.release(pitch)
+        controller?.onNoteOff(pitch, latch)
     }
 
     private fun startTake() {
         val ready = _uiState.value as? SessionUiState.Ready ?: return
-        if (midiConnectionManager.connection.value == null) {
+        val listening = ready.mode == SessionMode.PLAY && ready.listen
+        if (!listening && needsKeyboard()) {
             openDeviceDialog()
             return
         }
@@ -547,6 +604,10 @@ class SessionViewModel(
             noteColors.addWrongPress(pitch, tick, score.measureAt(tick.toInt()).key)
 
         override fun releaseWrongPress(pitch: Int) = noteColors.removeWrongPress(pitch)
+
+        override fun onExpectedKeys(pitches: Set<Int>) {
+            pianoKeys.expected = pitches
+        }
 
         override fun onPlayProgress(counters: PlayCounters, press: Judgement?) =
             updateReady { it.copy(counters = counters, lastPress = press ?: it.lastPress) }

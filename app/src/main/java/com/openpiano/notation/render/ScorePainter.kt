@@ -22,9 +22,9 @@ import kotlin.math.min
 private const val INK = 0xFF1C1B1F.toInt()
 private const val INK_DIMMED = 0x471C1B1F
 private const val STAFF_INK = 0xFF84828A.toInt() // softer than the notes on it, still clear as a hairline
-private const val CORRECT = 0xFF1B7F3A.toInt()
+internal const val CORRECT_INK = 0xFF1B7F3A.toInt() // also the colour of a correctly pressed on-screen key
 private const val CORRECT_DIMMED = 0x471B7F3A
-private const val WRONG = 0xFFC62828.toInt()
+internal const val WRONG_INK = 0xFFC62828.toInt()
 private const val WRONG_DIMMED = 0x47C62828
 private const val ACCENT = 0xFF3B5BA9.toInt()
 private const val LOOP_TINT = 0x183B5BA9
@@ -63,7 +63,7 @@ internal class ScorePainter(typeface: Typeface) {
     private val glyphChar = CharArray(1)
 
     // Indexed by NoteColor.ordinal.
-    private val activeColors = intArrayOf(INK, CORRECT, WRONG)
+    private val activeColors = intArrayOf(INK, CORRECT_INK, WRONG_INK)
     private val dimmedColors = intArrayOf(INK_DIMMED, CORRECT_DIMMED, WRONG_DIMMED)
 
     /**
@@ -210,8 +210,8 @@ internal class ScorePainter(typeface: Typeface) {
         val presses = noteColors.wrongPresses
         if (presses.isEmpty()) return
         glyphPaint.textSize = NotationMetrics.GLYPH_FONT_SIZE * px
-        glyphPaint.color = WRONG
-        strokePaint.color = WRONG
+        glyphPaint.color = WRONG_INK
+        strokePaint.color = WRONG_INK
         strokePaint.strokeWidth = max(LEDGER_THICKNESS * px, MIN_STROKE_PX)
         val width = Metrics.headWidth(BLACK_NOTEHEAD_VALUE)
         for (press in presses) {

@@ -165,4 +165,28 @@ class WaitModeEngineTest {
         assertEquals(0, report.totalChords)
         assertEquals(0f, report.accuracy, 0f)
     }
+
+    @Test
+    fun whenKeysSatisfyPartOfAChord_thenOnlyTheOthersArePending() {
+        val engine = engineOf(listOf(60, 64), listOf(62))
+
+        engine.onNoteOn(60)
+        assertEquals(setOf(64), engine.pendingPitches)
+        assertTrue(engine.isSatisfied(60))
+        engine.onNoteOff(60)
+
+        assertEquals(setOf(60, 64), engine.pendingPitches)
+        assertFalse(engine.isSatisfied(60))
+    }
+
+    @Test
+    fun whenChordsAreCompleted_thenTheNextIsPendingAndNothingAfterTheLast() {
+        val engine = engineOf(listOf(60), listOf(60))
+
+        engine.onNoteOn(60)
+        assertEquals(setOf(60), engine.pendingPitches)
+        engine.onNoteOn(60)
+
+        assertEquals(emptySet<Int>(), engine.pendingPitches)
+    }
 }
